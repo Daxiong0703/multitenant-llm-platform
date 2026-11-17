@@ -1,0 +1,115 @@
+name: multitenant-llm-platform
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-dev-root-password}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-llm_platform}
+      MYSQL_USER: ${MYSQL_USER:-llm}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-llm}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-llm}", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a $$REDIS_PASSWORD ping | grep PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-llm}
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:4.1-management
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-llm}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-llm}
+      RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-llm}
+    ports:
+      - "15672:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  control-plane:
+    build:
+      context: ./control-plane
+    environment:
+      MYSQL_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-llm_platform}?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC
+      MYSQL_USER: ${MYSQL_USER:-llm}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-llm}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-llm}
+      RABBITMQ_ADDRESSES: rabbitmq:5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-llm}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-llm}
+      RABBITMQ_VHOST: ${RABBITMQ_VHOST:-llm}
+      CONTROL_PLANE_WORKER_TOKEN: ${CONTROL_PLANE_WORKER_TOKEN:-dev-control-token}
+      TASK_QUEUE: ${TASK_QUEUE:-llm.tasks.v1}
+    ports:
+      - "8080:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ./worker
+    environment:
+      CONSUMER_ENABLED: "true"
+      MODEL_BACKEND: ${MODEL_BACKEND:-mock}
+      RABBITMQ_URL: ${RABBITMQ_URL:-}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-llm}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-llm}
+      RABBITMQ_VHOST: ${RABBITMQ_VHOST:-llm}
+      CONTROL_PLANE_BASE_URL: http://control-plane:8080
+      CONTROL_PLANE_WORKER_TOKEN: ${CONTROL_PLANE_WORKER_TOKEN:-dev-control-token}
+      WORKER_INTERNAL_TOKEN: ${WORKER_INTERNAL_TOKEN:-dev-worker-token}
+      TASK_QUEUE: ${TASK_QUEUE:-llm.tasks.v1}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    ports:
+      - "8000:8000"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      control-plane:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+volumes:
+  mysql-data:
+  redis-data:
+  rabbitmq-data:

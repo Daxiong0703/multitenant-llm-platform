@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "multitenant-llm-worker"
+version = "0.1.0"
+description = "FastAPI batch inference and evaluation worker"
+requires-python = ">=3.10,<3.13"
+license = "MIT"
+dependencies = [
+  "aio-pika==9.6.2",
+  "fastapi==0.136.3",
+  "httpx==0.28.1",
+  "pydantic==2.14.3",
+  "uvicorn[standard]==0.54.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

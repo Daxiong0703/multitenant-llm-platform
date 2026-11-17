@@ -1,0 +1,186 @@
+{
+  "$defs": {
+    "CallbackSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "default": "/internal/v1/attempts/results",
+          "pattern": "^/internal/v1/attempts/results$",
+          "title": "Path",
+          "type": "string"
+        }
+      },
+      "title": "CallbackSpec",
+      "type": "object"
+    },
+    "EvaluationSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "metrics": {
+          "items": {
+            "enum": [
+              "exact_match",
+              "token_f1"
+            ],
+            "type": "string"
+          },
+          "maxItems": 2,
+          "minItems": 1,
+          "title": "Metrics",
+          "type": "array"
+        }
+      },
+      "title": "EvaluationSpec",
+      "type": "object"
+    },
+    "GenerationSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "max_tokens": {
+          "default": 128,
+          "maximum": 4096,
+          "minimum": 1,
+          "title": "Max Tokens",
+          "type": "integer"
+        },
+        "temperature": {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": 0.0,
+          "title": "Temperature",
+          "type": "number"
+        }
+      },
+      "title": "GenerationSpec",
+      "type": "object"
+    },
+    "InferenceItem": {
+      "additionalProperties": false,
+      "properties": {
+        "item_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Item Id",
+          "type": "string"
+        },
+        "prompt": {
+          "maxLength": 32768,
+          "minLength": 1,
+          "title": "Prompt",
+          "type": "string"
+        },
+        "reference": {
+          "anyOf": [
+            {
+              "maxLength": 32768,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reference"
+        }
+      },
+      "required": [
+        "item_id",
+        "prompt"
+      ],
+      "title": "InferenceItem",
+      "type": "object"
+    },
+    "ModelSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "backend": {
+          "default": "mock",
+          "enum": [
+            "mock",
+            "openai_compatible"
+          ],
+          "title": "Backend",
+          "type": "string"
+        },
+        "model": {
+          "maxLength": 255,
+          "minLength": 1,
+          "title": "Model",
+          "type": "string"
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "title": "ModelSpec",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "event_id": {
+      "format": "uuid",
+      "title": "Event Id",
+      "type": "string"
+    },
+    "task_id": {
+      "format": "uuid",
+      "title": "Task Id",
+      "type": "string"
+    },
+    "attempt_id": {
+      "format": "uuid",
+      "title": "Attempt Id",
+      "type": "string"
+    },
+    "tenant_id": {
+      "format": "uuid",
+      "title": "Tenant Id",
+      "type": "string"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "model": {
+      "$ref": "#/$defs/ModelSpec"
+    },
+    "generation": {
+      "$ref": "#/$defs/GenerationSpec"
+    },
+    "evaluation": {
+      "$ref": "#/$defs/EvaluationSpec"
+    },
+    "items": {
+      "items": {
+        "$ref": "#/$defs/InferenceItem"
+      },
+      "maxItems": 100,
+      "minItems": 1,
+      "title": "Items",
+      "type": "array"
+    },
+    "callback": {
+      "$ref": "#/$defs/CallbackSpec"
+    }
+  },
+  "required": [
+    "event_id",
+    "task_id",
+    "attempt_id",
+    "tenant_id",
+    "created_at",
+    "model",
+    "items",
+    "callback"
+  ],
+  "title": "TaskEnvelope",
+  "type": "object"
+}

@@ -1,0 +1,50 @@
+server:
+  port: 8080
+  shutdown: graceful
+
+spring:
+  application:
+    name: llm-control-plane
+  datasource:
+    url: ${MYSQL_URL:jdbc:mysql://mysql:3306/llm_platform?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC}
+    username: ${MYSQL_USER:llm}
+    password: ${MYSQL_PASSWORD:llm}
+    hikari:
+      maximum-pool-size: ${MYSQL_POOL_SIZE:10}
+  flyway:
+    enabled: true
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+  rabbitmq:
+    addresses: ${RABBITMQ_ADDRESSES:rabbitmq:5672}
+    username: ${RABBITMQ_USER:llm}
+    password: ${RABBITMQ_PASSWORD:llm}
+    virtual-host: ${RABBITMQ_VHOST:llm}
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+  data:
+    redis:
+      host: ${REDIS_HOST:redis}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 2s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+platform:
+  worker-token: ${CONTROL_PLANE_WORKER_TOKEN:dev-control-token}
+  task-exchange: ${TASK_EXCHANGE:llm.tasks}
+  task-queue: ${TASK_QUEUE:llm.tasks.v1}
+  task-routing-key: ${TASK_ROUTING_KEY:task.run}
+  outbox-delay-ms: ${OUTBOX_DELAY_MS:500}
+  quota-ttl-seconds: ${QUOTA_TTL_SECONDS:86400}

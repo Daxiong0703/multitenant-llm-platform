@@ -1,16 +1,87 @@
 # 多租户大模型批量推理与评测任务平台
 
-状态：**范围已冻结，尚未开始实现。** 按用户要求，先完成并验证 Nano-vLLM 调度项目，再进入本项目。
+Spring Boot 控制面 + FastAPI Worker + MySQL + Redis + RabbitMQ 的可运行工程骨架，面向多租户批量推理、离线评测、配额控制和可靠异步投递。
 
-计划技术栈：Spring Boot、FastAPI、MySQL、Redis、RabbitMQ、Docker Compose。
+> 2026-11-17 状态：核心代码、共享契约、容器编排和联调脚本已经实现；FastAPI Worker 在本机 **9/9 测试通过**，Spring Boot 控制面实际编译成功且 **6/6 Java 测试通过**。当前电脑没有 Docker，因此五容器端到端联调仍标为“待运行”，不会把它写成已经通过。
 
-首版边界：
+## 已实现范围
 
-- Spring Boot：租户、配额、任务、数据集、评测配置与查询 API。
-- MySQL：租户隔离后的权威任务状态、幂等键、尝试记录与结果索引。
-- Redis：短期状态缓存、限流/配额计数、Worker 心跳。
-- RabbitMQ：异步任务投递、显式 ack、失败重试与死信队列。
-- FastAPI Worker：批量推理适配器、评测指标、结果分片上传。
-- Docker Compose：本地一键启动依赖、服务与可复现实验。
+- `X-Api-Key` 解析租户，所有任务查询都带 `tenant_id` 条件。
+- `Idempotency-Key` 绑定请求摘要：同键同请求返回原任务，同键不同请求返回冲突。
+- Redis Lua 脚本原子预占/释放租户并发额度；Redis 不可用时提交失败关闭。
+- MySQL 事务同时写任务、尝试记录和 outbox，避免“数据库成功但消息丢失”。
+- RabbitMQ publisher confirm、持久化消息、手动 ack、延迟重试队列和死信队列。
+- FastAPI Worker 严格校验消息契约，执行批量推理，计算 `exact_match` 与 `token_f1`。
+- Worker 先提交幂等结果回调，再确认 RabbitMQ 消息；重复投递不会重复完成任务。
+- 确定性 `mock` 适配器用于免费联调；另有 OpenAI-compatible HTTP 适配器，但尚未连接真实服务商。
+- Docker Compose 编排控制面、Worker、MySQL 8.4、Redis 7.4 和 RabbitMQ 4.1。
 
-本机当前没有 Docker、Java/Maven、MySQL、Redis 或 RabbitMQ。安装或采用远程开发环境前，不会把本项目描述成已经联调运行。
+`mock` 只会回显输入，**不是大模型**，也不能作为模型效果数据。
+
+## 目录
+
+```text
+multitenant-llm-platform/
+├─ control-plane/       Spring Boot API、租户、配额、任务、outbox
+├─ worker/              FastAPI Worker、推理适配器、指标与队列消费者
+├─ contracts/           两个服务共享的 JSON Schema
+├─ scripts/smoke.py     端到端冒烟测试
+├─ docs/                架构、运行手册、API 与验证状态
+└─ compose.yml          本地五容器编排
+```
+
+## 一键运行（需要 Docker Desktop）
+
+在本目录执行：
+
+```powershell
+Copy-Item .env.example .env
+# 先编辑 .env，把 change-* 密码和两个 token 换掉
+docker compose up -d --build
+python scripts/smoke.py
+```
+
+冒烟脚本会等待控制面就绪，提交两条 `mock` 数据，轮询到 `COMPLETED`，并核验 `exact_match=0.5`、`token_f1=0.75`。这些数值只是固定样例对评测链路的功能断言，不是性能或模型质量结论。
+
+停止服务但保留数据：
+
+```powershell
+docker compose down
+```
+
+详细步骤和故障排查见 [运行手册](docs/runbook.md)。
+
+## 单独验证 Worker
+
+```powershell
+cd worker
+python -m pip install -e ".[dev]"
+python -m unittest discover -s tests -v
+python scripts/export_contracts.py
+```
+
+## 核心接口
+
+- `POST /api/v1/tasks`：提交批量任务，需要 `X-Api-Key` 和 `Idempotency-Key`。
+- `GET /api/v1/tasks/{task_id}`：查询本租户任务。
+- `POST /internal/v1/attempts/results`：Worker 内部幂等回调，不对租户开放。
+- `GET /actuator/health/readiness`：控制面就绪检查。
+- `GET /health/ready`：Worker 就绪检查。
+
+开发租户 API Key 是 `dev-tenant-key`，只用于本地演示。请求样例见 [API 与消息契约](docs/api.md)。
+
+## 设计与证据
+
+- [架构与可靠性边界](docs/architecture.md)
+- [本地运行手册](docs/runbook.md)
+- [API 与消息契约](docs/api.md)
+- [实现进度与验证记录](docs/progress.md)
+
+## 目前不能声称的内容
+
+- 尚未在当前电脑完成 Docker Compose 端到端运行。
+- 尚未接入真实模型，不能声称模型准确率、吞吐、时延或费用。
+- 当前是单地域开发版，不含 Kubernetes、多机高可用、对象存储数据集、用户管理后台或生产密钥系统。
+- Redis 配额计数依靠 TTL 处理极端故障后的泄漏；生产版还应增加 MySQL 对账修复任务。
+
+GitHub Actions 已配置 Worker 测试、Java 编译和 Compose 冒烟测试；推送到 GitHub 后仍应以实际 CI 结果为准。

@@ -1,0 +1,63 @@
+# API 与消息契约
+
+## 提交任务
+
+```http
+POST /api/v1/tasks
+X-Api-Key: dev-tenant-key
+Idempotency-Key: demo-001
+Content-Type: application/json
+```
+
+```json
+{
+  "model": {"backend": "mock", "model": "deterministic-echo"},
+  "generation": {"max_tokens": 32, "temperature": 0.0},
+  "evaluation": {"metrics": ["exact_match", "token_f1"]},
+  "items": [
+    {
+      "item_id": "hello",
+      "prompt": "Hello, world!",
+      "reference": "hello world"
+    }
+  ]
+}
+```
+
+成功返回 `202 Accepted` 和任务视图。每批 1–100 条，`item_id` 在批内必须唯一。相同租户、相同幂等键、相同请求会返回原任务；请求不同则返回 `409 Conflict`。
+
+## 查询任务
+
+```http
+GET /api/v1/tasks/{task_id}
+X-Api-Key: dev-tenant-key
+```
+
+只有任务所属租户能查到记录。终态 `COMPLETED` 包含预测、单条指标、聚合指标和结果摘要。
+
+## 队列消息
+
+控制面发送 `schema_version=1` 的任务信封。正式 JSON Schema 位于：
+
+- `contracts/task-envelope.schema.json`
+- `contracts/task-result.schema.json`
+
+Worker 采用 `extra=forbid`，未知字段、错误 UUID、重复 `item_id`、越界生成参数或任意回调地址都会拒绝。
+
+## 内部结果回调
+
+```http
+POST /internal/v1/attempts/results
+X-Worker-Token: <internal token>
+Idempotency-Key: <attempt_id>
+```
+
+控制面校验：
+
+- `Idempotency-Key` 等于消息中的 `attempt_id`；
+- 任务、租户和当前尝试一致；
+- 预测条目与原请求同序同 ID；
+- 指标名和值与原请求一致且位于 0–1；
+- 相同完成结果可以重放，不同摘要返回冲突。
+
+该接口只供 Worker 使用，不应暴露给普通租户客户端。

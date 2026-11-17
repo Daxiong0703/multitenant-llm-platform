@@ -1,0 +1,6 @@
+.env
+control-plane/target/
+worker/.pytest_cache/
+worker/*.egg-info/
+worker/**/__pycache__/
+worker/**/*.pyc

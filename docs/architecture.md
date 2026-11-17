@@ -1,0 +1,66 @@
+# 架构与可靠性边界
+
+## 请求主链路
+
+```mermaid
+flowchart LR
+    C[租户客户端] -->|API Key + 幂等键| S[Spring Boot 控制面]
+    S -->|原子预占| R[(Redis 配额)]
+    S -->|同一事务| M[(MySQL 任务 + Outbox)]
+    O[Outbox Relay] -->|Publisher Confirm| Q[(RabbitMQ)]
+    M --> O
+    Q -->|手动 ACK| W[FastAPI Worker]
+    W --> A[Mock 或 OpenAI-compatible 适配器]
+    W -->|尝试 ID 幂等回调| S
+    S -->|完成后释放| R
+```
+
+提交接口不直接向 RabbitMQ 发送。它在一个 MySQL 事务中写入 `inference_tasks`、`task_attempts` 和 `outbox_events`。独立 relay 只发布尚未标记完成的 outbox，收到 broker confirm 后再记录 `published_at`。
+
+## 多租户隔离
+
+1. 外部 API 只接受 API Key，不接受客户端自报的 `tenant_id`。
+2. 服务端把 API Key 做 SHA-256 后查询活动租户。
+3. 任务、尝试、outbox 和指标表都持有 `tenant_id`。
+4. 查询和幂等唯一键都以租户为边界。
+5. Worker 回调同时校验任务、租户和当前尝试 ID；回调使用单独的内部 token。
+
+这是应用层和数据层联合隔离，不是数据库独立实例隔离。生产环境仍需密钥轮换、TLS、网络策略和审计告警。
+
+## 投递语义
+
+系统提供的是 **at-least-once（至少一次）**，不是端到端 exactly-once：
+
+- relay 在 RabbitMQ 确认后、写回 MySQL 前崩溃，消息可能再次发布。
+- Worker 在回调成功后、ack 前崩溃，消息可能再次消费。
+- 控制面用 `current_attempt_id + result_sha256` 接受相同结果重放，拒绝同一尝试的不同结果。
+- Worker 的结果摘要覆盖预测与聚合指标，但排除每次重跑都会变化的起止时间。
+
+所以正确表达是“至少一次投递 + 幂等落库”，不能把它包装成严格 exactly-once。
+
+## 重试与死信
+
+- 消息格式错误、字段校验失败或 Worker 后端不匹配：直接发布到死信交换机。
+- 模型、网络或回调异常：发布到带 TTL 的重试队列；到期后由 RabbitMQ 转回主队列。
+- `x-retry-count` 达到上限：进入死信队列。
+- 只有重试/死信消息成功发布后，Worker 才 ack 原消息；发布失败时保留原消息供 broker 重投。
+
+首版没有自动把死信状态回写 MySQL，因此失败任务可能停留在 `DISPATCHED`，Redis 预占最终由 TTL 清理。这是下一阶段要补的对账与补偿任务。
+
+## 数据表
+
+| 表 | 作用 | 关键约束 |
+|---|---|---|
+| `tenants` | 租户、API Key 摘要、并发额度 | API Key 摘要唯一 |
+| `inference_tasks` | 权威任务状态和请求/结果 JSON | `(tenant_id, idempotency_key)` 唯一 |
+| `task_attempts` | 每次执行尝试 | `(task_id, attempt_no)` 唯一 |
+| `outbox_events` | 待发布事件 | 只发布 `published_at IS NULL` |
+| `evaluation_results` | 聚合指标索引 | `(task_id, metric_name)` 唯一 |
+
+## 安全边界
+
+- 队列消息中的回调只能是固定相对路径，回调主机来自 Worker 可信配置，避免消息触发任意 SSRF。
+- 租户 API Key 和 Worker token 不写入镜像；`.env.example` 只提供占位符。
+- 对外只暴露控制面、Worker 健康/内部演示端口和 RabbitMQ 管理端口；MySQL、Redis、AMQP 不映射到宿主机。
+- Actuator 只暴露 `health` 与 `info`。
+- 这是开发编排；生产环境仍应禁用 Worker 的 `run-once` 端口、关闭 RabbitMQ 管理公网入口并使用 secret manager。
