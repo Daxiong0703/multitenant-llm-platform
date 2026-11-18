@@ -67,7 +67,7 @@ services:
       CONTROL_PLANE_WORKER_TOKEN: ${CONTROL_PLANE_WORKER_TOKEN:-dev-control-token}
       TASK_QUEUE: ${TASK_QUEUE:-llm.tasks.v1}
     ports:
-      - "8080:8080"
+      - "${CONTROL_PLANE_PORT:-18080}:8080"
     depends_on:
       mysql:
         condition: service_healthy

@@ -2,7 +2,7 @@
 
 Spring Boot 控制面 + FastAPI Worker + MySQL + Redis + RabbitMQ 的可运行工程骨架，面向多租户批量推理、离线评测、配额控制和可靠异步投递。
 
-> 2026-11-17 状态：核心代码、共享契约、容器编排和联调脚本已经实现；FastAPI Worker 在本机 **9/9 测试通过**，Spring Boot 控制面实际编译成功且 **6/6 Java 测试通过**。当前电脑没有 Docker，因此五容器端到端联调仍标为“待运行”，不会把它写成已经通过。
+> 2026-11-18 状态：核心代码、共享契约、容器编排和联调脚本已经实现；FastAPI Worker **9/9 测试通过**，Spring Boot 控制面 **6/6 Java 测试通过**。MySQL、Redis、RabbitMQ、控制面和 Worker 已在本机 Docker Desktop/WSL2 中完成真实联调，增强冒烟测试通过。
 
 ## 已实现范围
 
@@ -41,7 +41,7 @@ docker compose up -d --build
 python scripts/smoke.py
 ```
 
-冒烟脚本会等待控制面就绪，提交两条 `mock` 数据，轮询到 `COMPLETED`，并核验 `exact_match=0.5`、`token_f1=0.75`。这些数值只是固定样例对评测链路的功能断言，不是性能或模型质量结论。
+冒烟脚本会等待控制面就绪，提交两条 `mock` 数据并轮询到 `COMPLETED`。它还会核验同键同请求复用原任务、同键不同请求返回 `409`、另一个有效租户查询得到 `404`，以及固定样例的 `exact_match=0.5`、`token_f1=0.75`。这些数值只是评测链路的功能断言，不是性能或模型质量结论。
 
 停止服务但保留数据：
 
@@ -68,7 +68,7 @@ python scripts/export_contracts.py
 - `GET /actuator/health/readiness`：控制面就绪检查。
 - `GET /health/ready`：Worker 就绪检查。
 
-开发租户 API Key 是 `dev-tenant-key`，只用于本地演示。请求样例见 [API 与消息契约](docs/api.md)。
+两个开发租户 API Key 是 `dev-tenant-key` 和 `dev-tenant-b-key`，只用于本地隔离演示。请求样例见 [API 与消息契约](docs/api.md)。
 
 ## 设计与证据
 
@@ -79,8 +79,8 @@ python scripts/export_contracts.py
 
 ## 目前不能声称的内容
 
-- 尚未在当前电脑完成 Docker Compose 端到端运行。
-- 尚未接入真实模型，不能声称模型准确率、吞吐、时延或费用。
+- 当前通过的是确定性 `mock` 链路，尚未接入真实模型，不能声称模型准确率、吞吐、时延或费用。
+- 尚未完成压力测试、故障注入或长时间稳定性测试。
 - 当前是单地域开发版，不含 Kubernetes、多机高可用、对象存储数据集、用户管理后台或生产密钥系统。
 - Redis 配额计数依靠 TTL 处理极端故障后的泄漏；生产版还应增加 MySQL 对账修复任务。
 
