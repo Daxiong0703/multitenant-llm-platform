@@ -17,9 +17,12 @@ docker compose up -d --build
 docker compose ps
 python scripts/smoke.py --timeout 120
 python scripts/fault_injection.py --timeout 120
+python scripts/load_test.py --requests 50 --concurrency 2 --output reports/local-mock-load.json
 ```
 
 默认 `mock` 配置下，冒烟脚本除成功链路外还会制造两次永久失败，确认任务自动进入 `FAILED` 且后续恢复任务仍能提交。故障注入脚本会短暂停止 Worker 和控制面，验证 RabbitMQ 重试恢复，并在任何结果下尽力恢复服务。连接真实 OpenAI-compatible 服务时可对冒烟脚本使用 `--skip-failure-path`，且不要运行这项本地停机实验。
+
+负载脚本默认并发为 2，与开发租户的并发任务额度一致。它会自动预热并核验每项任务的固定指标；报告只适用于本机确定性 `mock` 平台链路。若修改租户额度，可相应调整 `--concurrency`，但不要把结果表述为真实模型性能。
 
 请至少替换 `.env` 中所有 `change-*` 值和两个 token。如果 RabbitMQ 密码包含 `@`、`:`、`/`、`?` 或 `#`，可以额外设置经过百分号编码的完整 `RABBITMQ_URL`；否则 Worker 会使用分开的 host/user/password/vhost 参数，不需要拼 URL。
 

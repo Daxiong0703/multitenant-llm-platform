@@ -28,6 +28,7 @@ multitenant-llm-platform/
 ├─ worker/              FastAPI Worker、推理适配器、指标与队列消费者
 ├─ contracts/           两个服务共享的 JSON Schema
 ├─ scripts/             主链路冒烟与瞬时故障注入
+├─ reports/             实际运行生成的原始报告与口径说明
 ├─ docs/                架构、运行手册、API 与验证状态
 └─ compose.yml          本地五容器编排
 ```
@@ -42,9 +43,14 @@ Copy-Item .env.example .env
 docker compose up -d --build
 python scripts/smoke.py
 python scripts/fault_injection.py
+python scripts/load_test.py --requests 50 --concurrency 2
 ```
 
 冒烟脚本会等待控制面就绪，并核验幂等重放、幂等冲突、单任务隔离、固定指标、任务列表隔离、DLQ 失败、迟到回调保护和失败后配额释放，共八项检查。故障注入脚本还会真实停止控制面，确认消息进入重试队列、服务恢复后任务完成且队列排空。这些数值只是评测链路的功能断言，不是性能或模型质量结论。
+
+负载脚本以租户默认并发额度 2 持续提交确定性 `mock` 任务，并报告真实平台任务吞吐、提交等待和端到端延迟。它只衡量本机 Docker Compose 下的控制面、队列与 Worker 编排开销，不能当作大模型推理吞吐或时延。
+
+2026-11-20 的 50 任务实测为 50/50 完成、总耗时 13.917 秒、3.593 任务/秒，端到端延迟 p50/p95 为 552.5/589.9 ms；原始报告见 [`reports/local-mock-load-2026-11-20.json`](reports/local-mock-load-2026-11-20.json)。这些数据不外推到其他机器或真实模型。
 
 停止服务但保留数据：
 
@@ -84,7 +90,7 @@ python scripts/export_contracts.py
 ## 目前不能声称的内容
 
 - 当前通过的是确定性 `mock` 链路，尚未接入真实模型，不能声称模型准确率、吞吐、时延或费用。
-- 已完成永久失败 DLQ 和控制面瞬时停机的真实故障注入；尚未完成压力测试或长时间稳定性测试。
+- 已完成永久失败 DLQ、控制面瞬时停机和有限并发 `mock` 负载实测；尚未完成长时间稳定性测试或真实模型压力测试。
 - 当前是单地域开发版，不含 Kubernetes、多机高可用、对象存储数据集、用户管理后台或生产密钥系统。
 - 正常完成和可识别的 DLQ 失败都会按任务 ID 释放 Redis 配额；Redis/回调双重故障仍依靠 TTL，生产版还应增加周期性 MySQL 对账修复任务。
 
