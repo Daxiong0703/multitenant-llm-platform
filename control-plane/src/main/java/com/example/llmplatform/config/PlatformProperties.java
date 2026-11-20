@@ -13,6 +13,9 @@ public record PlatformProperties(
         @NotBlank String taskExchange,
         @NotBlank String taskQueue,
         @NotBlank String taskRoutingKey,
+        @NotBlank String deadLetterExchange,
+        @NotBlank String deadLetterQueue,
+        @NotBlank String deadRoutingKey,
         @Min(100) long outboxDelayMs,
         @Min(60) long quotaTtlSeconds
 ) {

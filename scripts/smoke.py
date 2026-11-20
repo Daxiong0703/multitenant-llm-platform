@@ -2,10 +2,37 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
 from uuid import uuid4
+
+
+TERMINAL_TASK_STATES = {"COMPLETED", "FAILED", "DEAD_LETTERED"}
+
+
+def local_setting(name: str, default: str) -> str:
+    value = os.getenv(name)
+    if value:
+        return value
+    env_file = Path(__file__).resolve().parents[1] / ".env"
+    try:
+        lines = env_file.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return default
+    prefix = f"{name}="
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line.startswith(prefix):
+            continue
+        value = line[len(prefix) :].strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        return value or default
+    return default
 
 
 def request_json(
@@ -37,12 +64,51 @@ def request_json(
         raise RuntimeError(f"{method} {url} returned {error.code}: {detail}") from error
 
 
+def wait_for_task(
+    base_url: str,
+    api_key: str,
+    task_id: str,
+    expected_status: str,
+    timeout: float,
+) -> dict[str, object]:
+    deadline = time.monotonic() + timeout
+    last_status = "unknown"
+    while time.monotonic() < deadline:
+        _, task = request_json(
+            "GET",
+            f"{base_url}/api/v1/tasks/{task_id}",
+            {"X-Api-Key": api_key},
+        )
+        last_status = str(task["status"])
+        if last_status == expected_status:
+            return task
+        if last_status in TERMINAL_TASK_STATES:
+            raise RuntimeError(
+                f"task {task_id} reached {last_status}, expected {expected_status}: {task}"
+            )
+        time.sleep(0.5)
+    raise TimeoutError(
+        f"task {task_id} remained {last_status}; expected {expected_status} "
+        f"within {timeout}s"
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="End-to-end Docker Compose smoke test")
     parser.add_argument("--base-url", default="http://127.0.0.1:18080")
     parser.add_argument("--api-key", default="dev-tenant-key")
     parser.add_argument("--other-api-key", default="dev-tenant-b-key")
+    parser.add_argument(
+        "--worker-token",
+        default=local_setting("CONTROL_PLANE_WORKER_TOKEN", "dev-control-token"),
+        help="Internal callback token; defaults to the environment or local .env file",
+    )
     parser.add_argument("--timeout", type=float, default=60.0)
+    parser.add_argument(
+        "--skip-failure-path",
+        action="store_true",
+        help="Skip DLQ/failure/quota-release checks for non-mock deployments",
+    )
     args = parser.parse_args()
 
     deadline = time.monotonic() + args.timeout
@@ -121,38 +187,143 @@ def main() -> None:
             f"another tenant could access the task: HTTP {isolation_status}"
         )
 
-    deadline = time.monotonic() + args.timeout
-    while time.monotonic() < deadline:
-        _, task = request_json(
+    task = wait_for_task(
+        args.base_url,
+        args.api_key,
+        task_id,
+        "COMPLETED",
+        args.timeout,
+    )
+    result = task["result"]
+    metrics = result["aggregate_metrics"]
+    if metrics["exact_match"] != 0.5 or metrics["token_f1"] != 0.75:
+        raise RuntimeError(f"unexpected metrics: {metrics}")
+
+    checks = {
+        "idempotent_replay_reused_task": True,
+        "idempotency_conflict_returned_409": True,
+        "other_tenant_received_404": True,
+        "expected_metrics_matched": True,
+    }
+    failed_tasks: list[dict[str, object]] = []
+    recovery_task: dict[str, object] | None = None
+    if not args.skip_failure_path:
+        failure_request = json.loads(json.dumps(task_request))
+        failure_request["model"] = {
+            "backend": "openai_compatible",
+            "model": "unsupported-by-mock-worker",
+        }
+        # Two failures would fill this development tenant's quota if the DLQ
+        # reconciliation path forgot to release either reservation.
+        for index in range(2):
+            failure_headers = {
+                "X-Api-Key": args.api_key,
+                "Idempotency-Key": f"smoke-failure-{index}-{uuid4()}",
+            }
+            _, failed_submission = request_json(
+                "POST",
+                f"{args.base_url}/api/v1/tasks",
+                failure_headers,
+                failure_request,
+            )
+            failed_task = wait_for_task(
+                args.base_url,
+                args.api_key,
+                str(failed_submission["id"]),
+                "FAILED",
+                args.timeout,
+            )
+            if "permanent task error" not in str(failed_task.get("error_message")):
+                raise RuntimeError(
+                    f"failed task did not retain its DLQ reason: {failed_task}"
+                )
+            failed_tasks.append(failed_task)
+
+        # A callback that was already in flight when the DLQ decision committed
+        # must not resurrect a failed task or release the aggregate quota twice.
+        failed_task = failed_tasks[0]
+        callback_time = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        late_result = {
+            "schema_version": 1,
+            "event_id": str(uuid4()),
+            "task_id": failed_task["id"],
+            "attempt_id": failed_task["current_attempt_id"],
+            "tenant_id": failed_task["tenant_id"],
+            "status": "COMPLETED",
+            "started_at": callback_time,
+            "finished_at": callback_time,
+            "predictions": [
+                {
+                    "item_id": "hello",
+                    "text": "Hello, world!",
+                    "metrics": {"exact_match": 1.0, "token_f1": 1.0},
+                },
+                {
+                    "item_id": "colors",
+                    "text": "red blue",
+                    "metrics": {"exact_match": 0.0, "token_f1": 0.5},
+                },
+            ],
+            "aggregate_metrics": {"exact_match": 0.5, "token_f1": 0.75},
+            "result_sha256": "0" * 64,
+        }
+        callback_status, _ = request_json(
+            "POST",
+            f"{args.base_url}/internal/v1/attempts/results",
+            {
+                "X-Worker-Token": args.worker_token,
+                "Idempotency-Key": str(failed_task["current_attempt_id"]),
+            },
+            late_result,
+            allow_http_error=True,
+        )
+        if callback_status != 409:
+            raise RuntimeError(
+                f"late callback for failed task returned {callback_status}, expected 409"
+            )
+        _, still_failed = request_json(
             "GET",
-            f"{args.base_url}/api/v1/tasks/{task_id}",
+            f"{args.base_url}/api/v1/tasks/{failed_task['id']}",
             {"X-Api-Key": args.api_key},
         )
-        if task["status"] == "COMPLETED":
-            result = task["result"]
-            metrics = result["aggregate_metrics"]
-            if metrics["exact_match"] != 0.5 or metrics["token_f1"] != 0.75:
-                raise RuntimeError(f"unexpected metrics: {metrics}")
-            print(
-                json.dumps(
-                    {
-                        "checks": {
-                            "idempotent_replay_reused_task": True,
-                            "idempotency_conflict_returned_409": True,
-                            "other_tenant_received_404": True,
-                            "expected_metrics_matched": True,
-                        },
-                        "task": task,
-                    },
-                    indent=2,
-                    ensure_ascii=False,
-                )
-            )
-            return
-        if task["status"] in {"FAILED", "DEAD_LETTERED"}:
-            raise RuntimeError(f"task entered terminal failure: {task}")
-        time.sleep(0.5)
-    raise TimeoutError(f"task {task_id} did not finish within {args.timeout}s")
+        if still_failed.get("status") != "FAILED":
+            raise RuntimeError(f"late callback resurrected failed task: {still_failed}")
+
+        recovery_headers = {
+            "X-Api-Key": args.api_key,
+            "Idempotency-Key": f"smoke-recovery-{uuid4()}",
+        }
+        _, recovery_submission = request_json(
+            "POST",
+            f"{args.base_url}/api/v1/tasks",
+            recovery_headers,
+            task_request,
+        )
+        recovery_task = wait_for_task(
+            args.base_url,
+            args.api_key,
+            str(recovery_submission["id"]),
+            "COMPLETED",
+            args.timeout,
+        )
+        checks["dead_letters_marked_failed"] = True
+        checks["late_callback_cannot_overwrite_failure"] = True
+        checks["failed_task_quota_released"] = True
+
+    print(
+        json.dumps(
+            {
+                "checks": checks,
+                "task": task,
+                "failed_task_ids": [failed["id"] for failed in failed_tasks],
+                "recovery_task_id": (
+                    recovery_task["id"] if recovery_task is not None else None
+                ),
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
+    )
 
 
 if __name__ == "__main__":

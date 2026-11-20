@@ -18,6 +18,8 @@ docker compose ps
 python scripts/smoke.py --timeout 120
 ```
 
+默认 `mock` 配置下，脚本除成功链路外还会制造两次永久失败，确认任务自动进入 `FAILED` 且后续恢复任务仍能提交。连接真实 OpenAI-compatible 服务时可使用 `--skip-failure-path`，避免故意发送不匹配后端。
+
 请至少替换 `.env` 中所有 `change-*` 值和两个 token。如果 RabbitMQ 密码包含 `@`、`:`、`/`、`?` 或 `#`，可以额外设置经过百分号编码的完整 `RABBITMQ_URL`；否则 Worker 会使用分开的 host/user/password/vhost 参数，不需要拼 URL。
 
 冒烟测试会实际穿过 MySQL、Redis、RabbitMQ、Spring Boot 和 FastAPI，并验证任务完成、幂等冲突和两个开发租户之间的查询隔离。默认控制面宿主机端口是 `18080`；如在 `.env` 修改 `CONTROL_PLANE_PORT`，运行脚本时也要传入对应的 `--base-url`。
@@ -46,7 +48,7 @@ docker compose logs --tail 200 rabbitmq
 - Worker 一直不就绪：检查 RabbitMQ 凭证、vhost 和 `llm.tasks.v1` 队列。
 - 提交返回 `429`：开发租户默认最多两个未完成任务；等待完成或检查 Redis 中的配额键。
 - 相同幂等键返回 `409`：该键已经绑定另一份请求，换一个业务键。
-- 任务停在 `DISPATCHED`：查看 Worker 日志和 `llm.tasks.dlq.v1`，首版不会自动把死信回写任务表。
+- 任务停在 `DISPATCHED`：查看 Worker、控制面日志和 `llm.tasks.dlq.v1`；正常 DLQ 会由控制面自动写回 `FAILED`，持续停留通常表示控制面消费者或 RabbitMQ 不可用。
 
 ## 停止与清理
 

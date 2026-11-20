@@ -64,6 +64,12 @@ public class WorkerResultService {
             }
             throw new ApiException(HttpStatus.CONFLICT, "task has a different result");
         }
+        if (!"QUEUED".equals(task.status()) && !"DISPATCHED".equals(task.status())) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    "task is already in terminal state " + task.status()
+            );
+        }
         if (!"COMPLETED".equals(result.status())) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "only COMPLETED is supported");
         }
@@ -76,6 +82,7 @@ public class WorkerResultService {
                 SET status = 'COMPLETED', result_json = ?, result_sha256 = ?,
                     completed_at = ?, error_message = NULL, version = version + 1
                 WHERE id = ? AND tenant_id = ? AND current_attempt_id = ?
+                  AND status IN ('QUEUED', 'DISPATCHED')
                 """,
                 resultJson,
                 result.resultSha256(),

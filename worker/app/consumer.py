@@ -102,15 +102,16 @@ class RabbitTaskConsumer:
         try:
             payload = json.loads(message.body)
             task = TaskEnvelope.model_validate(payload)
+        except (json.JSONDecodeError, ValidationError, UnicodeDecodeError) as exc:
+            await self._publish_dead(message, f"invalid task envelope: {exc}")
+            await message.ack()
+            return
+
+        try:
             result = await self._processor.process(task)
             await self._sink.send(task, result)
-        except (
-            json.JSONDecodeError,
-            ValidationError,
-            UnicodeDecodeError,
-            PermanentTaskError,
-        ) as exc:
-            await self._publish_dead(message, f"invalid task envelope: {exc}")
+        except PermanentTaskError as exc:
+            await self._publish_dead(message, f"permanent task error: {exc}")
             await message.ack()
         except Exception as exc:  # transient model, network, or callback failure
             retries = self._retry_count(message)

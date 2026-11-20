@@ -46,5 +46,8 @@ platform:
   task-exchange: ${TASK_EXCHANGE:llm.tasks}
   task-queue: ${TASK_QUEUE:llm.tasks.v1}
   task-routing-key: ${TASK_ROUTING_KEY:task.run}
+  dead-letter-exchange: ${DLX_EXCHANGE:llm.tasks.dlx}
+  dead-letter-queue: ${DLQ_QUEUE:llm.tasks.dlq.v1}
+  dead-routing-key: ${DLQ_ROUTING_KEY:task.dead}
   outbox-delay-ms: ${OUTBOX_DELAY_MS:500}
   quota-ttl-seconds: ${QUOTA_TTL_SECONDS:86400}

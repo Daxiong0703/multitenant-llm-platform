@@ -66,6 +66,9 @@ services:
       RABBITMQ_VHOST: ${RABBITMQ_VHOST:-llm}
       CONTROL_PLANE_WORKER_TOKEN: ${CONTROL_PLANE_WORKER_TOKEN:-dev-control-token}
       TASK_QUEUE: ${TASK_QUEUE:-llm.tasks.v1}
+      DLX_EXCHANGE: ${DLX_EXCHANGE:-llm.tasks.dlx}
+      DLQ_QUEUE: ${DLQ_QUEUE:-llm.tasks.dlq.v1}
+      DLQ_ROUTING_KEY: ${DLQ_ROUTING_KEY:-task.dead}
     ports:
       - "${CONTROL_PLANE_PORT:-18080}:8080"
     depends_on:
@@ -93,6 +96,12 @@ services:
       CONTROL_PLANE_WORKER_TOKEN: ${CONTROL_PLANE_WORKER_TOKEN:-dev-control-token}
       WORKER_INTERNAL_TOKEN: ${WORKER_INTERNAL_TOKEN:-dev-worker-token}
       TASK_QUEUE: ${TASK_QUEUE:-llm.tasks.v1}
+      DLX_EXCHANGE: ${DLX_EXCHANGE:-llm.tasks.dlx}
+      DLQ_QUEUE: ${DLQ_QUEUE:-llm.tasks.dlq.v1}
+      DLQ_ROUTING_KEY: ${DLQ_ROUTING_KEY:-task.dead}
+      TASK_RETRY_LIMIT: ${TASK_RETRY_LIMIT:-3}
+      TASK_RETRY_DELAY_MS: ${TASK_RETRY_DELAY_MS:-5000}
+      WORKER_PREFETCH_COUNT: ${WORKER_PREFETCH_COUNT:-1}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     ports:

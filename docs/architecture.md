@@ -12,6 +12,8 @@ flowchart LR
     Q -->|手动 ACK| W[FastAPI Worker]
     W --> A[Mock 或 OpenAI-compatible 适配器]
     W -->|尝试 ID 幂等回调| S
+    W -->|永久失败或重试耗尽| D[(RabbitMQ DLQ)]
+    D -->|当前尝试失败补偿| S
     S -->|完成后释放| R
 ```
 
@@ -40,12 +42,13 @@ flowchart LR
 
 ## 重试与死信
 
-- 消息格式错误、字段校验失败或 Worker 后端不匹配：直接发布到死信交换机。
+- 消息格式错误或字段校验失败：直接发布到死信交换机；没有可信任务身份的毒消息由控制面记录日志后确认，避免无限热循环。
+- Worker 后端不匹配：发布带失败原因的死信消息；控制面根据任务、租户和当前尝试 ID 幂等标记 `FAILED`。
 - 模型、网络或回调异常：发布到带 TTL 的重试队列；到期后由 RabbitMQ 转回主队列。
 - `x-retry-count` 达到上限：进入死信队列。
 - 只有重试/死信消息成功发布后，Worker 才 ack 原消息；发布失败时保留原消息供 broker 重投。
 
-首版没有自动把死信状态回写 MySQL，因此失败任务可能停留在 `DISPATCHED`，Redis 预占最终由 TTL 清理。这是下一阶段要补的对账与补偿任务。
+控制面的 DLQ consumer 在同一事务中锁定当前任务，拒绝旧 attempt 覆盖新 attempt，也不会把已完成任务改成失败；事务提交后释放 Redis 配额。重复死信是幂等的。极端情况下若 Redis 在释放时不可用，预占仍由 TTL 兜底；生产环境还应增加 MySQL/Redis 周期性对账。
 
 ## 数据表
 

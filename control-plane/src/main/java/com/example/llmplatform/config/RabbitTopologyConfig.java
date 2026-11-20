@@ -29,4 +29,25 @@ public class RabbitTopologyConfig {
                 .to(taskExchange)
                 .with(properties.taskRoutingKey());
     }
+
+    @Bean
+    DirectExchange deadLetterExchange(PlatformProperties properties) {
+        return new DirectExchange(properties.deadLetterExchange(), true, false);
+    }
+
+    @Bean
+    Queue deadLetterQueue(PlatformProperties properties) {
+        return new Queue(properties.deadLetterQueue(), true);
+    }
+
+    @Bean
+    Binding deadLetterBinding(
+            Queue deadLetterQueue,
+            DirectExchange deadLetterExchange,
+            PlatformProperties properties
+    ) {
+        return BindingBuilder.bind(deadLetterQueue)
+                .to(deadLetterExchange)
+                .with(properties.deadRoutingKey());
+    }
 }
