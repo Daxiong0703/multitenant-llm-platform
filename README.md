@@ -2,19 +2,20 @@
 
 Spring Boot 控制面 + FastAPI Worker + MySQL + Redis + RabbitMQ 的可运行工程骨架，面向多租户批量推理、离线评测、配额控制和可靠异步投递。
 
-> 2026-11-20 状态：核心代码、共享契约、容器编排和联调脚本已经实现；FastAPI Worker **12/12 测试通过**，Spring Boot 控制面 **9/9 Java 测试通过**。MySQL、Redis、RabbitMQ、控制面和 Worker 已在本机 Docker Desktop/WSL2 中完成真实联调，七项增强冒烟检查全部通过。
+> 2026-11-20 状态：核心代码、共享契约、容器编排和联调脚本已经实现；FastAPI Worker **16/16 测试通过**，Spring Boot 控制面 **9/9 Java 测试通过**。五容器真实联调、八项主链路检查和三项控制面停机恢复检查全部通过。
 
 ## 已实现范围
 
 - `X-Api-Key` 解析租户，所有任务查询都带 `tenant_id` 条件。
+- 支持按状态筛选的租户任务分页列表，响应不携带大段请求与结果正文。
 - `Idempotency-Key` 绑定请求摘要：同键同请求返回原任务，同键不同请求返回冲突。
-- Redis Lua 脚本原子预占/释放租户并发额度；Redis 不可用时提交失败关闭。
+- Redis Lua 以任务 ID 集合原子预占/释放租户并发额度；重复释放不会误减其他任务，Redis 不可用时提交失败关闭。
 - MySQL 事务同时写任务、尝试记录和 outbox，避免“数据库成功但消息丢失”。
 - RabbitMQ publisher confirm、持久化消息、手动 ack、延迟重试队列和死信队列。
 - 控制面消费死信队列，幂等地把当前尝试标记为 `FAILED`、保存原因并释放租户配额。
-- FastAPI Worker 严格校验消息契约，执行批量推理，计算 `exact_match` 与 `token_f1`。
+- FastAPI Worker 严格校验消息契约，以可配置并发上限执行批内推理并保持结果顺序，计算 `exact_match` 与 `token_f1`。
 - Worker 先提交幂等结果回调，再确认 RabbitMQ 消息；重复投递不会重复完成任务。
-- 确定性 `mock` 适配器用于免费联调；另有 OpenAI-compatible HTTP 适配器，但尚未连接真实服务商。
+- 确定性 `mock` 适配器用于免费联调；OpenAI-compatible HTTP 适配器的请求、鉴权和响应契约已有隔离测试，但尚未连接真实服务商。
 - Docker Compose 编排控制面、Worker、MySQL 8.4、Redis 7.4 和 RabbitMQ 4.1。
 
 `mock` 只会回显输入，**不是大模型**，也不能作为模型效果数据。
@@ -26,7 +27,7 @@ multitenant-llm-platform/
 ├─ control-plane/       Spring Boot API、租户、配额、任务、outbox
 ├─ worker/              FastAPI Worker、推理适配器、指标与队列消费者
 ├─ contracts/           两个服务共享的 JSON Schema
-├─ scripts/smoke.py     端到端冒烟测试
+├─ scripts/             主链路冒烟与瞬时故障注入
 ├─ docs/                架构、运行手册、API 与验证状态
 └─ compose.yml          本地五容器编排
 ```
@@ -40,9 +41,10 @@ Copy-Item .env.example .env
 # 先编辑 .env，把 change-* 密码和两个 token 换掉
 docker compose up -d --build
 python scripts/smoke.py
+python scripts/fault_injection.py
 ```
 
-冒烟脚本会等待控制面就绪，提交两条 `mock` 数据并轮询到 `COMPLETED`。它还会核验同键同请求复用原任务、同键不同请求返回 `409`、另一个有效租户查询得到 `404`，以及固定样例的 `exact_match=0.5`、`token_f1=0.75`。默认 `mock` 部署还会制造两次不兼容后端任务，验证 DLQ 自动转为 `FAILED`、迟到成功回调不能覆盖失败终态，再提交恢复任务证明失败配额已释放。这些数值只是评测链路的功能断言，不是性能或模型质量结论。
+冒烟脚本会等待控制面就绪，并核验幂等重放、幂等冲突、单任务隔离、固定指标、任务列表隔离、DLQ 失败、迟到回调保护和失败后配额释放，共八项检查。故障注入脚本还会真实停止控制面，确认消息进入重试队列、服务恢复后任务完成且队列排空。这些数值只是评测链路的功能断言，不是性能或模型质量结论。
 
 停止服务但保留数据：
 
@@ -65,6 +67,7 @@ python scripts/export_contracts.py
 
 - `POST /api/v1/tasks`：提交批量任务，需要 `X-Api-Key` 和 `Idempotency-Key`。
 - `GET /api/v1/tasks/{task_id}`：查询本租户任务。
+- `GET /api/v1/tasks?status=&page=&size=`：分页查询本租户任务摘要。
 - `POST /internal/v1/attempts/results`：Worker 内部幂等回调，不对租户开放。
 - `GET /actuator/health/readiness`：控制面就绪检查。
 - `GET /health/ready`：Worker 就绪检查。
@@ -81,8 +84,8 @@ python scripts/export_contracts.py
 ## 目前不能声称的内容
 
 - 当前通过的是确定性 `mock` 链路，尚未接入真实模型，不能声称模型准确率、吞吐、时延或费用。
-- 已完成可识别永久失败的 DLQ 故障路径实测；尚未完成瞬时网络故障的端到端重试注入、压力测试或长时间稳定性测试。
+- 已完成永久失败 DLQ 和控制面瞬时停机的真实故障注入；尚未完成压力测试或长时间稳定性测试。
 - 当前是单地域开发版，不含 Kubernetes、多机高可用、对象存储数据集、用户管理后台或生产密钥系统。
-- 正常完成和可识别的 DLQ 失败都会主动释放 Redis 配额；Redis/回调双重故障仍依靠 TTL，生产版还应增加周期性 MySQL 对账修复任务。
+- 正常完成和可识别的 DLQ 失败都会按任务 ID 释放 Redis 配额；Redis/回调双重故障仍依靠 TTL，生产版还应增加周期性 MySQL 对账修复任务。
 
 GitHub Actions 已配置 Worker 测试、Java 编译和 Compose 冒烟测试；推送到 GitHub 后仍应以实际 CI 结果为准。

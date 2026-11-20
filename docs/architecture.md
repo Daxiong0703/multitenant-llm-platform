@@ -5,7 +5,7 @@
 ```mermaid
 flowchart LR
     C[租户客户端] -->|API Key + 幂等键| S[Spring Boot 控制面]
-    S -->|原子预占| R[(Redis 配额)]
+    S -->|按任务 ID 原子预占| R[(Redis 配额集合)]
     S -->|同一事务| M[(MySQL 任务 + Outbox)]
     O[Outbox Relay] -->|Publisher Confirm| Q[(RabbitMQ)]
     M --> O
@@ -47,6 +47,12 @@ flowchart LR
 - 模型、网络或回调异常：发布到带 TTL 的重试队列；到期后由 RabbitMQ 转回主队列。
 - `x-retry-count` 达到上限：进入死信队列。
 - 只有重试/死信消息成功发布后，Worker 才 ack 原消息；发布失败时保留原消息供 broker 重投。
+
+实际故障注入会先停止 Worker、提交并投递任务，再停止控制面并单独启动 Worker。回调失败后消息进入 TTL 重试队列；控制面恢复后同一任务自动完成，最终重试队列排空。
+
+## 批内执行
+
+单个任务最多包含 100 条数据。Worker 使用 `WORKER_ITEM_CONCURRENCY` 限制同时进行的模型调用数，默认 4；结果顺序与提交顺序一致，任一调用失败时会取消并等待其余未完成调用结束，再把整项任务交给 RabbitMQ 重试。该限制控制单个 Worker 的瞬时并发，RabbitMQ `WORKER_PREFETCH_COUNT` 则控制同时持有的任务消息数，两者作用层级不同。
 
 控制面的 DLQ consumer 在同一事务中锁定当前任务，拒绝旧 attempt 覆盖新 attempt，也不会把已完成任务改成失败；事务提交后释放 Redis 配额。重复死信是幂等的。极端情况下若 Redis 在释放时不可用，预占仍由 TTL 兜底；生产环境还应增加 MySQL/Redis 周期性对账。
 

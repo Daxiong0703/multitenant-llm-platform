@@ -78,6 +78,92 @@ class ProcessorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "item_id values must be unique"):
             TaskEnvelope.model_validate(payload)
 
+    def test_item_concurrency_is_bounded_and_result_order_is_stable(self) -> None:
+        class RecordingAdapter:
+            def __init__(self) -> None:
+                self.active = 0
+                self.peak = 0
+
+            async def generate(self, prompt, model, generation) -> str:
+                del model, generation
+                self.active += 1
+                self.peak = max(self.peak, self.active)
+                try:
+                    await asyncio.sleep(0.01)
+                    return prompt
+                finally:
+                    self.active -= 1
+
+        payload = copy.deepcopy(TASK)
+        payload["items"] = [
+            {"item_id": f"item-{index}", "prompt": f"prompt-{index}"}
+            for index in range(5)
+        ]
+        adapter = RecordingAdapter()
+        result = asyncio.run(
+            TaskProcessor(
+                "mock",
+                adapter,
+                max_item_concurrency=2,
+            ).process(TaskEnvelope.model_validate(payload))
+        )
+
+        self.assertEqual(2, adapter.peak)
+        self.assertEqual(
+            [f"item-{index}" for index in range(5)],
+            [str(prediction.item_id) for prediction in result.predictions],
+        )
+
+    def test_item_failure_cancels_unfinished_siblings(self) -> None:
+        class FailingAdapter:
+            def __init__(self) -> None:
+                self.started: list[str] = []
+                self.cancelled: list[str] = []
+                self.completed: list[str] = []
+                self.active = 0
+
+            async def generate(self, prompt, model, generation) -> str:
+                del model, generation
+                self.started.append(prompt)
+                if prompt == "fail":
+                    await asyncio.sleep(0.01)
+                    raise RuntimeError("provider unavailable")
+                self.active += 1
+                try:
+                    await asyncio.sleep(1)
+                    self.completed.append(prompt)
+                    return prompt
+                except asyncio.CancelledError:
+                    self.cancelled.append(prompt)
+                    raise
+                finally:
+                    self.active -= 1
+
+        payload = copy.deepcopy(TASK)
+        payload["items"] = [
+            {"item_id": "failure", "prompt": "fail"},
+            {"item_id": "in-flight", "prompt": "slow-1"},
+            {"item_id": "waiting", "prompt": "slow-2"},
+        ]
+        adapter = FailingAdapter()
+
+        with self.assertRaisesRegex(RuntimeError, "provider unavailable"):
+            asyncio.run(
+                TaskProcessor(
+                    "mock",
+                    adapter,
+                    max_item_concurrency=2,
+                ).process(TaskEnvelope.model_validate(payload))
+            )
+
+        self.assertEqual([], adapter.completed)
+        self.assertEqual(0, adapter.active)
+        self.assertEqual(
+            set(adapter.started) - {"fail"},
+            set(adapter.cancelled),
+        )
+        self.assertGreaterEqual(len(adapter.cancelled), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,7 +14,11 @@ from .processor import TaskProcessor
 
 def build_processor(settings: Settings) -> TaskProcessor:
     if settings.model_backend == "mock":
-        return TaskProcessor("mock", MockInferenceAdapter())
+        return TaskProcessor(
+            "mock",
+            MockInferenceAdapter(),
+            max_item_concurrency=settings.item_concurrency,
+        )
     if settings.model_backend == "openai_compatible":
         if not settings.openai_base_url or not settings.openai_api_key:
             raise RuntimeError(
@@ -25,7 +29,8 @@ def build_processor(settings: Settings) -> TaskProcessor:
             OpenAICompatibleAdapter(
                 settings.openai_base_url,
                 settings.openai_api_key,
-            )
+            ),
+            max_item_concurrency=settings.item_concurrency,
         )
     raise RuntimeError(f"unsupported MODEL_BACKEND: {settings.model_backend}")
 

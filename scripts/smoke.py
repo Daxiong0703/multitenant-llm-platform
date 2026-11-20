@@ -199,11 +199,29 @@ def main() -> None:
     if metrics["exact_match"] != 0.5 or metrics["token_f1"] != 0.75:
         raise RuntimeError(f"unexpected metrics: {metrics}")
 
+    _, own_page = request_json(
+        "GET",
+        f"{args.base_url}/api/v1/tasks?status=COMPLETED&page=0&size=100",
+        {"X-Api-Key": args.api_key},
+    )
+    own_ids = {str(item["id"]) for item in own_page["items"]}
+    if task_id not in own_ids:
+        raise RuntimeError("completed task is missing from the tenant task list")
+    _, other_page = request_json(
+        "GET",
+        f"{args.base_url}/api/v1/tasks?page=0&size=100",
+        {"X-Api-Key": args.other_api_key},
+    )
+    other_ids = {str(item["id"]) for item in other_page["items"]}
+    if task_id in other_ids:
+        raise RuntimeError("another tenant could see the task in its task list")
+
     checks = {
         "idempotent_replay_reused_task": True,
         "idempotency_conflict_returned_409": True,
         "other_tenant_received_404": True,
         "expected_metrics_matched": True,
+        "task_list_is_filtered_and_tenant_scoped": True,
     }
     failed_tasks: list[dict[str, object]] = []
     recovery_task: dict[str, object] | None = None

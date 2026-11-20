@@ -16,13 +16,14 @@ docker compose config
 docker compose up -d --build
 docker compose ps
 python scripts/smoke.py --timeout 120
+python scripts/fault_injection.py --timeout 120
 ```
 
-默认 `mock` 配置下，脚本除成功链路外还会制造两次永久失败，确认任务自动进入 `FAILED` 且后续恢复任务仍能提交。连接真实 OpenAI-compatible 服务时可使用 `--skip-failure-path`，避免故意发送不匹配后端。
+默认 `mock` 配置下，冒烟脚本除成功链路外还会制造两次永久失败，确认任务自动进入 `FAILED` 且后续恢复任务仍能提交。故障注入脚本会短暂停止 Worker 和控制面，验证 RabbitMQ 重试恢复，并在任何结果下尽力恢复服务。连接真实 OpenAI-compatible 服务时可对冒烟脚本使用 `--skip-failure-path`，且不要运行这项本地停机实验。
 
 请至少替换 `.env` 中所有 `change-*` 值和两个 token。如果 RabbitMQ 密码包含 `@`、`:`、`/`、`?` 或 `#`，可以额外设置经过百分号编码的完整 `RABBITMQ_URL`；否则 Worker 会使用分开的 host/user/password/vhost 参数，不需要拼 URL。
 
-冒烟测试会实际穿过 MySQL、Redis、RabbitMQ、Spring Boot 和 FastAPI，并验证任务完成、幂等冲突和两个开发租户之间的查询隔离。默认控制面宿主机端口是 `18080`；如在 `.env` 修改 `CONTROL_PLANE_PORT`，运行脚本时也要传入对应的 `--base-url`。
+冒烟测试会实际穿过 MySQL、Redis、RabbitMQ、Spring Boot 和 FastAPI，并验证任务完成、幂等冲突、分页列表和两个开发租户之间的查询隔离。默认控制面宿主机端口是 `18080`；如在 `.env` 修改 `CONTROL_PLANE_PORT`，运行脚本时也要传入对应的 `--base-url`。
 
 本地入口：
 

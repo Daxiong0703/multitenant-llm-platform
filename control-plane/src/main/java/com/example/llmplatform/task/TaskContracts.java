@@ -115,4 +115,24 @@ public final class TaskContracts {
             Instant completedAt
     ) {
     }
+
+    public record TaskSummary(
+            String id,
+            String status,
+            String modelBackend,
+            String modelName,
+            String errorMessage,
+            Instant createdAt,
+            Instant updatedAt,
+            Instant completedAt
+    ) {
+    }
+
+    public record TaskPage(
+            List<TaskSummary> items,
+            int page,
+            int size,
+            long total
+    ) {
+    }
 }

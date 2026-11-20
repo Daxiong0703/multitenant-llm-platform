@@ -95,7 +95,7 @@ public class WorkerFailureService {
                 new TransactionSynchronization() {
                     @Override
                     public void afterCommit() {
-                        quota.release(tenantId);
+                        quota.release(tenantId, taskId);
                     }
                 }
         );

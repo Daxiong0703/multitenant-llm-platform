@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import statistics
 from typing import Callable
 
-from .contracts import Prediction, TaskEnvelope, TaskResult, utc_now
+from .contracts import InferenceItem, Prediction, TaskEnvelope, TaskResult, utc_now
 from .inference import InferenceAdapter
 from .metrics import exact_match, token_f1
 
@@ -40,9 +41,18 @@ class PermanentTaskError(ValueError):
 
 
 class TaskProcessor:
-    def __init__(self, backend_name: str, adapter: InferenceAdapter):
+    def __init__(
+        self,
+        backend_name: str,
+        adapter: InferenceAdapter,
+        *,
+        max_item_concurrency: int = 1,
+    ):
+        if max_item_concurrency < 1:
+            raise ValueError("max_item_concurrency must be positive")
         self._backend_name = backend_name
         self._adapter = adapter
+        self._max_item_concurrency = max_item_concurrency
 
     async def process(self, task: TaskEnvelope) -> TaskResult:
         if task.model.backend != self._backend_name:
@@ -51,22 +61,34 @@ class TaskProcessor:
                 f"worker provides {self._backend_name!r}"
             )
         started_at = utc_now()
-        predictions: list[Prediction] = []
-        for item in task.items:
-            text = await self._adapter.generate(
-                item.prompt,
-                task.model,
-                task.generation,
-            )
+        semaphore = asyncio.Semaphore(self._max_item_concurrency)
+
+        async def predict(item: InferenceItem) -> Prediction:
+            async with semaphore:
+                text = await self._adapter.generate(
+                    item.prompt,
+                    task.model,
+                    task.generation,
+                )
             scores = {}
             if item.reference is not None:
                 scores = {
                     metric: METRICS[metric](text, item.reference)
                     for metric in task.evaluation.metrics
                 }
-            predictions.append(
-                Prediction(item_id=item.item_id, text=text, metrics=scores)
-            )
+            return Prediction(item_id=item.item_id, text=text, metrics=scores)
+
+        pending = [asyncio.create_task(predict(item)) for item in task.items]
+        try:
+            predictions = list(await asyncio.gather(*pending))
+        except BaseException:
+            # Stop sibling requests before the failed task is retried. Waiting
+            # for every cancellation also prevents unfinished HTTP calls from
+            # leaking into the next delivery attempt.
+            for item_task in pending:
+                item_task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            raise
 
         aggregate = {}
         for metric in task.evaluation.metrics:

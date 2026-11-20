@@ -3,6 +3,8 @@ package com.example.llmplatform.task;
 import static com.example.llmplatform.task.TaskContracts.CallbackMessage;
 import static com.example.llmplatform.task.TaskContracts.CreateTaskRequest;
 import static com.example.llmplatform.task.TaskContracts.TaskEnvelopeMessage;
+import static com.example.llmplatform.task.TaskContracts.TaskPage;
+import static com.example.llmplatform.task.TaskContracts.TaskSummary;
 import static com.example.llmplatform.task.TaskContracts.TaskView;
 
 import java.nio.charset.StandardCharsets;
@@ -13,6 +15,7 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -33,6 +36,12 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 public class TaskService {
     private static final String CALLBACK_PATH = "/internal/v1/attempts/results";
+    private static final Set<String> TASK_STATUSES = Set.of(
+            "QUEUED",
+            "DISPATCHED",
+            "COMPLETED",
+            "FAILED"
+    );
 
     private final JdbcTemplate jdbc;
     private final JsonMapper json;
@@ -74,13 +83,13 @@ public class TaskService {
             return existing.get();
         }
 
-        quota.reserve(tenant.id(), tenant.maxConcurrentTasks());
-        AtomicBoolean quotaHeld = new AtomicBoolean(true);
-        releaseQuotaOnRollback(tenant.id(), quotaHeld);
-
         String taskId = UUID.randomUUID().toString();
         String attemptId = UUID.randomUUID().toString();
         String eventId = UUID.randomUUID().toString();
+        quota.reserve(tenant.id(), taskId, tenant.maxConcurrentTasks());
+        AtomicBoolean quotaHeld = new AtomicBoolean(true);
+        releaseQuotaOnRollback(tenant.id(), taskId, quotaHeld);
+
         Instant now = Instant.now();
         TaskEnvelopeMessage envelope = new TaskEnvelopeMessage(
                 1,
@@ -114,7 +123,7 @@ public class TaskService {
                     attemptId
             );
         } catch (DuplicateKeyException conflict) {
-            releaseQuota(tenant.id(), quotaHeld);
+            releaseQuota(tenant.id(), taskId, quotaHeld);
             assertSamePayload(tenant.id(), idempotencyKey, requestHash);
             return findByIdempotencyKey(tenant.id(), idempotencyKey)
                     .orElseThrow(() -> new ApiException(
@@ -160,6 +169,62 @@ public class TaskService {
                 tenantId,
                 taskId
         );
+    }
+
+    public TaskPage list(String tenantId, String status, int page, int size) {
+        if (page < 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "page must not be negative");
+        }
+        if (size < 1 || size > 100) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "size must be between 1 and 100");
+        }
+        String normalizedStatus = status == null || status.isBlank()
+                ? null
+                : status.strip().toUpperCase(java.util.Locale.ROOT);
+        if (normalizedStatus != null && !TASK_STATUSES.contains(normalizedStatus)) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "unsupported task status");
+        }
+        long offset = (long) page * size;
+        if (offset > Integer.MAX_VALUE) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "page is too large");
+        }
+
+        String filter = normalizedStatus == null ? "" : " AND status = ?";
+        Object[] countArgs = normalizedStatus == null
+                ? new Object[]{tenantId}
+                : new Object[]{tenantId, normalizedStatus};
+        Long total = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM inference_tasks WHERE tenant_id = ?" + filter,
+                Long.class,
+                countArgs
+        );
+        Object[] listArgs = normalizedStatus == null
+                ? new Object[]{tenantId, size, (int) offset}
+                : new Object[]{tenantId, normalizedStatus, size, (int) offset};
+        List<TaskSummary> items = jdbc.query(
+                """
+                SELECT id, status, model_backend, model_name, error_message,
+                       created_at, updated_at, completed_at
+                FROM inference_tasks
+                WHERE tenant_id = ?
+                """ + filter + """
+
+                ORDER BY created_at DESC, id DESC
+                LIMIT ? OFFSET ?
+                """,
+                (resultSet, rowNum) -> new TaskSummary(
+                        resultSet.getString("id"),
+                        resultSet.getString("status"),
+                        resultSet.getString("model_backend"),
+                        resultSet.getString("model_name"),
+                        resultSet.getString("error_message"),
+                        toInstant(resultSet.getTimestamp("created_at")),
+                        toInstant(resultSet.getTimestamp("updated_at")),
+                        toInstant(resultSet.getTimestamp("completed_at"))
+                ),
+                listArgs
+        );
+        return new TaskPage(items, page, size, total == null ? 0L : total);
     }
 
     private Optional<TaskView> findByIdempotencyKey(String tenantId, String key) {
@@ -213,22 +278,26 @@ public class TaskService {
         }
     }
 
-    private void releaseQuotaOnRollback(String tenantId, AtomicBoolean held) {
+    private void releaseQuotaOnRollback(
+            String tenantId,
+            String taskId,
+            AtomicBoolean held
+    ) {
         TransactionSynchronizationManager.registerSynchronization(
                 new TransactionSynchronization() {
                     @Override
                     public void afterCompletion(int status) {
                         if (status == STATUS_ROLLED_BACK && held.compareAndSet(true, false)) {
-                            quota.release(tenantId);
+                            quota.release(tenantId, taskId);
                         }
                     }
                 }
         );
     }
 
-    private void releaseQuota(String tenantId, AtomicBoolean held) {
+    private void releaseQuota(String tenantId, String taskId, AtomicBoolean held) {
         if (held.compareAndSet(true, false)) {
-            quota.release(tenantId);
+            quota.release(tenantId, taskId);
         }
     }
 

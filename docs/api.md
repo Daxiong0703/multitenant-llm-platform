@@ -35,6 +35,15 @@ X-Api-Key: dev-tenant-key
 
 只有任务所属租户能查到记录。终态 `COMPLETED` 包含预测、单条指标、聚合指标和结果摘要。
 
+## 分页查询任务
+
+```http
+GET /api/v1/tasks?status=COMPLETED&page=0&size=20
+X-Api-Key: dev-tenant-key
+```
+
+`status` 可省略，或使用 `QUEUED`、`DISPATCHED`、`COMPLETED`、`FAILED`。`page` 从 0 开始，`size` 范围是 1–100。返回任务摘要、当前页参数和租户范围内的总数；列表不会返回可能很大的请求与结果 JSON。另一个租户看不到这些摘要。
+
 ## 队列消息
 
 控制面发送 `schema_version=1` 的任务信封。正式 JSON Schema 位于：

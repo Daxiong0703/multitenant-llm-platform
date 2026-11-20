@@ -124,7 +124,7 @@ public class WorkerResultService {
                 new TransactionSynchronization() {
                     @Override
                     public void afterCommit() {
-                        quota.release(result.tenantId());
+                        quota.release(result.tenantId(), result.taskId());
                     }
                 }
         );

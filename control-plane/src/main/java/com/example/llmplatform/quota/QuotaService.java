@@ -13,20 +13,26 @@ import org.springframework.stereotype.Service;
 @Service
 public class QuotaService {
     private static final DefaultRedisScript<Long> RESERVE = new DefaultRedisScript<>("""
-            local current = tonumber(redis.call('GET', KEYS[1]) or '0')
-            local limit = tonumber(ARGV[1])
+            if redis.call('SISMEMBER', KEYS[1], ARGV[1]) == 1 then
+              redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3]))
+              return redis.call('SCARD', KEYS[1])
+            end
+            local current = redis.call('SCARD', KEYS[1])
+            local limit = tonumber(ARGV[2])
             if current >= limit then return 0 end
-            local updated = redis.call('INCR', KEYS[1])
-            redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))
-            return updated
+            redis.call('SADD', KEYS[1], ARGV[1])
+            redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3]))
+            return current + 1
             """, Long.class);
     private static final DefaultRedisScript<Long> RELEASE = new DefaultRedisScript<>("""
-            local current = tonumber(redis.call('GET', KEYS[1]) or '0')
-            if current <= 1 then
+            if redis.call('EXISTS', KEYS[1]) == 0 then return 0 end
+            redis.call('SREM', KEYS[1], ARGV[1])
+            local current = redis.call('SCARD', KEYS[1])
+            if current == 0 then
               redis.call('DEL', KEYS[1])
               return 0
             end
-            return redis.call('DECR', KEYS[1])
+            return current
             """, Long.class);
 
     private final StringRedisTemplate redis;
@@ -37,11 +43,12 @@ public class QuotaService {
         this.properties = properties;
     }
 
-    public void reserve(String tenantId, int maxConcurrent) {
+    public void reserve(String tenantId, String taskId, int maxConcurrent) {
         try {
             Long value = redis.execute(
                     RESERVE,
                     List.of(key(tenantId)),
+                    taskId,
                     Integer.toString(maxConcurrent),
                     Long.toString(properties.quotaTtlSeconds())
             );
@@ -59,9 +66,9 @@ public class QuotaService {
         }
     }
 
-    public void release(String tenantId) {
+    public void release(String tenantId, String taskId) {
         try {
-            redis.execute(RELEASE, List.of(key(tenantId)));
+            redis.execute(RELEASE, List.of(key(tenantId)), taskId);
         } catch (DataAccessException ignored) {
             // The reservation has a TTL. A Redis outage must not roll back a
             // task result that is already durable in MySQL.
@@ -69,6 +76,6 @@ public class QuotaService {
     }
 
     private String key(String tenantId) {
-        return "quota:tenant:" + tenantId + ":active-tasks";
+        return "quota:v2:tenant:" + tenantId + ":active-task-ids";
     }
 }

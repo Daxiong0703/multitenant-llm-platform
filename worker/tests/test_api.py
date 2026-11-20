@@ -33,6 +33,7 @@ def settings() -> Settings:
         retry_limit=3,
         retry_delay_ms=100,
         prefetch_count=1,
+        item_concurrency=2,
         consumer_enabled=False,
         model_backend="mock",
         openai_base_url=None,

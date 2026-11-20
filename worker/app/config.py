@@ -34,10 +34,21 @@ class Settings:
     retry_limit: int
     retry_delay_ms: int
     prefetch_count: int
+    item_concurrency: int
     consumer_enabled: bool
     model_backend: str
     openai_base_url: str | None
     openai_api_key: str | None
+
+    def __post_init__(self) -> None:
+        if self.retry_limit < 0:
+            raise ValueError("TASK_RETRY_LIMIT must not be negative")
+        if self.retry_delay_ms < 1:
+            raise ValueError("TASK_RETRY_DELAY_MS must be positive")
+        if self.prefetch_count < 1:
+            raise ValueError("WORKER_PREFETCH_COUNT must be positive")
+        if self.item_concurrency < 1:
+            raise ValueError("WORKER_ITEM_CONCURRENCY must be positive")
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -66,6 +77,7 @@ class Settings:
             retry_limit=int(os.getenv("TASK_RETRY_LIMIT", "3")),
             retry_delay_ms=int(os.getenv("TASK_RETRY_DELAY_MS", "5000")),
             prefetch_count=int(os.getenv("WORKER_PREFETCH_COUNT", "1")),
+            item_concurrency=int(os.getenv("WORKER_ITEM_CONCURRENCY", "4")),
             consumer_enabled=_as_bool(os.getenv("CONSUMER_ENABLED"), True),
             model_backend=os.getenv("MODEL_BACKEND", "mock"),
             openai_base_url=os.getenv("OPENAI_BASE_URL"),
