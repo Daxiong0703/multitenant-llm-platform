@@ -4,7 +4,7 @@
 
 - Docker Desktop，支持 Docker Compose v2。
 - Python 3.11–3.12，仅用于运行冒烟脚本和 Worker 开发测试。
-- 首次构建需要网络下载 Maven/Python 依赖和五个基础镜像。
+- 首次构建需要网络下载 Maven/Python 依赖和所需基础镜像；后续 Maven 与 Python 依赖均有缓存。
 
 ## 启动
 
@@ -17,12 +17,16 @@ docker compose up -d --build
 docker compose ps
 python scripts/smoke.py --timeout 120
 python scripts/fault_injection.py --timeout 120
+python scripts/reconciliation_check.py --timeout 90
 python scripts/load_test.py --requests 50 --concurrency 2 --output reports/local-mock-load.json
+python scripts/soak_test.py --duration 1800 --output reports/local-mock-soak.json
 ```
 
 默认 `mock` 配置下，冒烟脚本除成功链路外还会制造两次永久失败，确认任务自动进入 `FAILED` 且后续恢复任务仍能提交。故障注入脚本会短暂停止 Worker 和控制面，验证 RabbitMQ 重试恢复，并在任何结果下尽力恢复服务。连接真实 OpenAI-compatible 服务时可对冒烟脚本使用 `--skip-failure-path`，且不要运行这项本地停机实验。
 
 负载脚本默认并发为 2，与开发租户的并发任务额度一致。它会自动预热并核验每项任务的固定指标；报告只适用于本机确定性 `mock` 平台链路。若修改租户额度，可相应调整 `--concurrency`，但不要把结果表述为真实模型性能。
+
+`reconciliation_check.py` 会故意制造 Redis 配额缺失和终态残留，验证 MySQL/Redis 周期对账。`soak_test.py` 默认以较低速率运行 30 分钟，每 15 秒检查控制面和 Worker 健康，并把所有真实错误和延迟统计写入 JSON。它衡量稳定性，不是峰值吞吐基准。
 
 请至少替换 `.env` 中所有 `change-*` 值和两个 token。如果 RabbitMQ 密码包含 `@`、`:`、`/`、`?` 或 `#`，可以额外设置经过百分号编码的完整 `RABBITMQ_URL`；否则 Worker 会使用分开的 host/user/password/vhost 参数，不需要拼 URL。
 
@@ -36,6 +40,10 @@ python scripts/load_test.py --requests 50 --concurrency 2 --output reports/local
 | 控制面就绪 | `http://127.0.0.1:18080/actuator/health/readiness` |
 | Worker 就绪 | `http://127.0.0.1:8000/health/ready` |
 | RabbitMQ 管理页 | `http://127.0.0.1:15672` |
+| Prometheus | `http://127.0.0.1:9090` |
+| Grafana 仪表盘 | `http://127.0.0.1:3000/d/llm-platform/multi-tenant-llm-platform` |
+| 控制面原始指标 | `http://127.0.0.1:18080/actuator/prometheus` |
+| Worker 原始指标 | `http://127.0.0.1:8000/metrics` |
 
 ## 日志与排查
 
@@ -43,6 +51,8 @@ python scripts/load_test.py --requests 50 --concurrency 2 --output reports/local
 docker compose logs --tail 200 control-plane
 docker compose logs --tail 200 worker
 docker compose logs --tail 200 rabbitmq
+docker compose logs --tail 200 prometheus
+docker compose logs --tail 200 grafana
 ```
 
 常见现象：
@@ -53,6 +63,8 @@ docker compose logs --tail 200 rabbitmq
 - 提交返回 `429`：开发租户默认最多两个未完成任务；等待完成或检查 Redis 中的配额键。
 - 相同幂等键返回 `409`：该键已经绑定另一份请求，换一个业务键。
 - 任务停在 `DISPATCHED`：查看 Worker、控制面日志和 `llm.tasks.dlq.v1`；正常 DLQ 会由控制面自动写回 `FAILED`，持续停留通常表示控制面消费者或 RabbitMQ 不可用。
+- Grafana 没有数据：先打开 Prometheus 的 Targets 页面，确认 `control-plane` 和 `worker` 都是 `UP`；新启动时等待一个抓取周期。
+- 活动任务和 Redis 预留不一致：等待默认 10 秒对账周期，或运行 `python scripts/reconciliation_check.py` 做可重复的漂移实验。
 
 ## 停止与清理
 

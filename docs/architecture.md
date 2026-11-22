@@ -15,6 +15,10 @@ flowchart LR
     W -->|永久失败或重试耗尽| D[(RabbitMQ DLQ)]
     D -->|当前尝试失败补偿| S
     S -->|完成后释放| R
+    S -.->|周期对账| R
+    S -->|Micrometer 指标| P[Prometheus]
+    W -->|Worker 指标| P
+    P --> G[Grafana 仪表盘]
 ```
 
 提交接口不直接向 RabbitMQ 发送。它在一个 MySQL 事务中写入 `inference_tasks`、`task_attempts` 和 `outbox_events`。独立 relay 只发布尚未标记完成的 outbox，收到 broker confirm 后再记录 `published_at`。
@@ -54,7 +58,9 @@ flowchart LR
 
 单个任务最多包含 100 条数据。Worker 使用 `WORKER_ITEM_CONCURRENCY` 限制同时进行的模型调用数，默认 4；结果顺序与提交顺序一致，任一调用失败时会取消并等待其余未完成调用结束，再把整项任务交给 RabbitMQ 重试。该限制控制单个 Worker 的瞬时并发，RabbitMQ `WORKER_PREFETCH_COUNT` 则控制同时持有的任务消息数，两者作用层级不同。
 
-控制面的 DLQ consumer 在同一事务中锁定当前任务，拒绝旧 attempt 覆盖新 attempt，也不会把已完成任务改成失败；事务提交后释放 Redis 配额。重复死信是幂等的。极端情况下若 Redis 在释放时不可用，预占仍由 TTL 兜底；生产环境还应增加 MySQL/Redis 周期性对账。
+控制面的 DLQ consumer 在同一事务中锁定当前任务，拒绝旧 attempt 覆盖新 attempt，也不会把已完成任务改成失败；事务提交后释放 Redis 配额。重复死信是幂等的。
+
+MySQL 是任务状态的事实来源。周期对账会补回 MySQL 中仍活动、但 Redis 已缺失的任务 ID，也会删除 MySQL 已明确终态的 Redis 残留。对 MySQL 暂时查不到的 Redis 成员采取保守策略，不立即删除，避免与尚未提交的创建事务竞争；这类未知记录仍由 TTL 兜底。
 
 ## 数据表
 
@@ -71,5 +77,5 @@ flowchart LR
 - 队列消息中的回调只能是固定相对路径，回调主机来自 Worker 可信配置，避免消息触发任意 SSRF。
 - 租户 API Key 和 Worker token 不写入镜像；`.env.example` 只提供占位符。
 - 对外只暴露控制面、Worker 健康/内部演示端口和 RabbitMQ 管理端口；MySQL、Redis、AMQP 不映射到宿主机。
-- Actuator 只暴露 `health` 与 `info`。
+- Actuator 只暴露 `health`、`info` 与 Prometheus 指标；Prometheus、Grafana 和 Worker 指标端口仅适用于本地开发演示，生产部署必须通过网络策略和认证保护。
 - 这是开发编排；生产环境仍应禁用 Worker 的 `run-once` 端口、关闭 RabbitMQ 管理公网入口并使用 secret manager。
