@@ -35,7 +35,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus
   endpoint:
     health:
       probes:
@@ -51,3 +51,5 @@ platform:
   dead-routing-key: ${DLQ_ROUTING_KEY:task.dead}
   outbox-delay-ms: ${OUTBOX_DELAY_MS:500}
   quota-ttl-seconds: ${QUOTA_TTL_SECONDS:86400}
+  quota-reconcile-delay-ms: ${QUOTA_RECONCILE_DELAY_MS:10000}
+  quota-reconcile-initial-delay-ms: ${QUOTA_RECONCILE_INITIAL_DELAY_MS:5000}

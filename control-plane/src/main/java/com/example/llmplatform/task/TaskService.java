@@ -20,6 +20,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.example.llmplatform.api.ApiException;
+import com.example.llmplatform.observability.PlatformMetrics;
 import com.example.llmplatform.quota.QuotaService;
 import com.example.llmplatform.tenant.TenantPrincipal;
 import org.springframework.dao.DuplicateKeyException;
@@ -46,11 +47,18 @@ public class TaskService {
     private final JdbcTemplate jdbc;
     private final JsonMapper json;
     private final QuotaService quota;
+    private final PlatformMetrics metrics;
 
-    public TaskService(JdbcTemplate jdbc, JsonMapper json, QuotaService quota) {
+    public TaskService(
+            JdbcTemplate jdbc,
+            JsonMapper json,
+            QuotaService quota,
+            PlatformMetrics metrics
+    ) {
         this.jdbc = jdbc;
         this.json = json;
         this.quota = quota;
+        this.metrics = metrics;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -152,6 +160,7 @@ public class TaskService {
                 tenant.id(),
                 writeJson(envelope)
         );
+        recordSubmissionAfterCommit();
         return requireById(tenant.id(), taskId);
     }
 
@@ -299,6 +308,17 @@ public class TaskService {
         if (held.compareAndSet(true, false)) {
             quota.release(tenantId, taskId);
         }
+    }
+
+    private void recordSubmissionAfterCommit() {
+        TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        metrics.taskSubmitted();
+                    }
+                }
+        );
     }
 
     private String writeJson(Object value) {

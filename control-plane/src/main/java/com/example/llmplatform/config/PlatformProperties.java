@@ -17,6 +17,8 @@ public record PlatformProperties(
         @NotBlank String deadLetterQueue,
         @NotBlank String deadRoutingKey,
         @Min(100) long outboxDelayMs,
-        @Min(60) long quotaTtlSeconds
+        @Min(60) long quotaTtlSeconds,
+        @Min(1000) long quotaReconcileDelayMs,
+        @Min(1000) long quotaReconcileInitialDelayMs
 ) {
 }

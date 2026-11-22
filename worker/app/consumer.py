@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 import aio_pika
@@ -11,10 +12,16 @@ from .callback import ControlPlaneResultSink
 from .config import Settings
 from .contracts import TaskEnvelope
 from .processor import PermanentTaskError, TaskProcessor
+from .telemetry import WorkerMetrics
 
 
 class RabbitTaskConsumer:
-    def __init__(self, settings: Settings, processor: TaskProcessor):
+    def __init__(
+        self,
+        settings: Settings,
+        processor: TaskProcessor,
+        metrics: WorkerMetrics | None = None,
+    ):
         self._settings = settings
         self._processor = processor
         self._sink = ControlPlaneResultSink(
@@ -25,6 +32,7 @@ class RabbitTaskConsumer:
         self._channel: aio_pika.abc.AbstractChannel | None = None
         self._retry_exchange: aio_pika.abc.AbstractExchange | None = None
         self._dead_exchange: aio_pika.abc.AbstractExchange | None = None
+        self._metrics = metrics or WorkerMetrics()
         self.ready = False
 
     async def start(self) -> None:
@@ -90,39 +98,58 @@ class RabbitTaskConsumer:
         )
         await task_queue.consume(self._handle, no_ack=False)
         self.ready = True
+        self._metrics.set_consumer_ready(True)
 
     async def close(self) -> None:
         self.ready = False
+        self._metrics.set_consumer_ready(False)
         if self._channel is not None and not self._channel.is_closed:
             await self._channel.close()
         if self._connection is not None and not self._connection.is_closed:
             await self._connection.close()
 
     async def _handle(self, message: IncomingMessage) -> None:
+        started = time.perf_counter()
+        item_count = 0
+        outcome = "handler_error"
+        self._metrics.started()
         try:
-            payload = json.loads(message.body)
-            task = TaskEnvelope.model_validate(payload)
-        except (json.JSONDecodeError, ValidationError, UnicodeDecodeError) as exc:
-            await self._publish_dead(message, f"invalid task envelope: {exc}")
-            await message.ack()
-            return
+            try:
+                payload = json.loads(message.body)
+                task = TaskEnvelope.model_validate(payload)
+                item_count = len(task.items)
+            except (json.JSONDecodeError, ValidationError, UnicodeDecodeError) as exc:
+                await self._publish_dead(message, f"invalid task envelope: {exc}")
+                await message.ack()
+                outcome = "dead_invalid"
+                return
 
-        try:
-            result = await self._processor.process(task)
-            await self._sink.send(task, result)
-        except PermanentTaskError as exc:
-            await self._publish_dead(message, f"permanent task error: {exc}")
-            await message.ack()
-        except Exception as exc:  # transient model, network, or callback failure
-            retries = self._retry_count(message)
-            if retries >= self._settings.retry_limit:
-                await self._publish_dead(message, f"retry limit reached: {exc}")
+            try:
+                result = await self._processor.process(task)
+                await self._sink.send(task, result)
+            except PermanentTaskError as exc:
+                await self._publish_dead(message, f"permanent task error: {exc}")
+                await message.ack()
+                outcome = "dead_permanent"
+            except Exception as exc:  # transient model, network, or callback failure
+                retries = self._retry_count(message)
+                if retries >= self._settings.retry_limit:
+                    await self._publish_dead(message, f"retry limit reached: {exc}")
+                    outcome = "dead_retry_exhausted"
+                else:
+                    await self._publish_retry(message, retries + 1, str(exc))
+                    outcome = "retry"
+                await message.ack()
             else:
-                await self._publish_retry(message, retries + 1, str(exc))
-            await message.ack()
-        else:
-            # The callback has committed the idempotent result before ack.
-            await message.ack()
+                # The callback has committed the idempotent result before ack.
+                await message.ack()
+                outcome = "completed"
+        finally:
+            self._metrics.finished(
+                outcome,
+                item_count,
+                time.perf_counter() - started,
+            )
 
     @staticmethod
     def _retry_count(message: IncomingMessage) -> int:

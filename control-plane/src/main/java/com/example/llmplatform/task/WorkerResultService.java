@@ -4,12 +4,15 @@ import static com.example.llmplatform.task.TaskContracts.TaskResultRequest;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import com.example.llmplatform.api.ApiException;
+import com.example.llmplatform.observability.PlatformMetrics;
 import com.example.llmplatform.quota.QuotaService;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -24,18 +27,26 @@ public class WorkerResultService {
     private final JdbcTemplate jdbc;
     private final JsonMapper json;
     private final QuotaService quota;
+    private final PlatformMetrics metrics;
 
-    public WorkerResultService(JdbcTemplate jdbc, JsonMapper json, QuotaService quota) {
+    public WorkerResultService(
+            JdbcTemplate jdbc,
+            JsonMapper json,
+            QuotaService quota,
+            PlatformMetrics metrics
+    ) {
         this.jdbc = jdbc;
         this.json = json;
         this.quota = quota;
+        this.metrics = metrics;
     }
 
     @Transactional
     public void complete(TaskResultRequest result) {
         TaskState task = jdbc.query(
                 """
-                SELECT tenant_id, current_attempt_id, status, result_sha256, request_json
+                SELECT tenant_id, current_attempt_id, status, result_sha256,
+                       request_json, created_at
                 FROM inference_tasks
                 WHERE id = ? AND tenant_id = ?
                 FOR UPDATE
@@ -46,7 +57,8 @@ public class WorkerResultService {
                                 resultSet.getString("current_attempt_id"),
                                 resultSet.getString("status"),
                                 resultSet.getString("result_sha256"),
-                                resultSet.getString("request_json")
+                                resultSet.getString("request_json"),
+                                resultSet.getTimestamp("created_at").toInstant()
                         )
                         : null,
                 result.taskId(),
@@ -125,6 +137,9 @@ public class WorkerResultService {
                     @Override
                     public void afterCommit() {
                         quota.release(result.tenantId(), result.taskId());
+                        metrics.taskCompleted(
+                                Duration.between(task.createdAt(), result.finishedAt())
+                        );
                     }
                 }
         );
@@ -226,7 +241,8 @@ public class WorkerResultService {
             String attemptId,
             String status,
             String resultSha256,
-            String requestJson
+            String requestJson,
+            Instant createdAt
     ) {
     }
 }

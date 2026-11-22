@@ -42,6 +42,10 @@ class ConsumerRoutingTests(unittest.TestCase):
         published = consumer._dead_exchange.publish.await_args.args[0]
         self.assertIn("permanent task error", published.headers["x-dead-reason"])
         message.ack.assert_awaited_once()
+        self.assertIn(
+            'llm_worker_tasks_total{outcome="dead_permanent"} 1',
+            consumer._metrics.render(),
+        )
 
     def test_transient_error_is_published_to_retry_queue(self) -> None:
         processor = AsyncMock()

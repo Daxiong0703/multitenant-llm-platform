@@ -74,6 +74,14 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(payload["task_id"], TASK["task_id"])
         self.assertEqual(payload["aggregate_metrics"]["exact_match"], 0.5)
 
+        metrics = self.client.get("/metrics")
+        self.assertEqual(metrics.status_code, 200)
+        self.assertIn(
+            'llm_worker_tasks_total{outcome="run_once_completed"} 1',
+            metrics.text,
+        )
+        self.assertIn("llm_worker_tasks_inflight 0", metrics.text)
+
 
 if __name__ == "__main__":
     unittest.main()

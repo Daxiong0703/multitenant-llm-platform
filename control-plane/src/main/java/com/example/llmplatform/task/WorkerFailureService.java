@@ -1,5 +1,9 @@
 package com.example.llmplatform.task;
 
+import java.time.Duration;
+import java.time.Instant;
+
+import com.example.llmplatform.observability.PlatformMetrics;
 import com.example.llmplatform.quota.QuotaService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,10 +20,16 @@ public class WorkerFailureService {
 
     private final JdbcTemplate jdbc;
     private final QuotaService quota;
+    private final PlatformMetrics metrics;
 
-    public WorkerFailureService(JdbcTemplate jdbc, QuotaService quota) {
+    public WorkerFailureService(
+            JdbcTemplate jdbc,
+            QuotaService quota,
+            PlatformMetrics metrics
+    ) {
         this.jdbc = jdbc;
         this.quota = quota;
+        this.metrics = metrics;
     }
 
     @Transactional
@@ -31,7 +41,7 @@ public class WorkerFailureService {
     ) {
         FailureState state = jdbc.query(
                 """
-                SELECT current_attempt_id, status
+                SELECT current_attempt_id, status, created_at
                 FROM inference_tasks
                 WHERE id = ? AND tenant_id = ?
                 FOR UPDATE
@@ -39,7 +49,8 @@ public class WorkerFailureService {
                 resultSet -> resultSet.next()
                         ? new FailureState(
                                 resultSet.getString("current_attempt_id"),
-                                resultSet.getString("status")
+                                resultSet.getString("status"),
+                                resultSet.getTimestamp("created_at").toInstant()
                         )
                         : null,
                 taskId,
@@ -96,6 +107,9 @@ public class WorkerFailureService {
                     @Override
                     public void afterCommit() {
                         quota.release(tenantId, taskId);
+                        metrics.taskFailed(
+                                Duration.between(state.createdAt(), Instant.now())
+                        );
                     }
                 }
         );
@@ -110,6 +124,6 @@ public class WorkerFailureService {
                 : message.substring(0, MAX_ERROR_LENGTH);
     }
 
-    private record FailureState(String attemptId, String status) {
+    private record FailureState(String attemptId, String status, Instant createdAt) {
     }
 }

@@ -1,6 +1,9 @@
 package com.example.llmplatform.quota;
 
+import java.time.Duration;
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 
 import com.example.llmplatform.api.ApiException;
 import com.example.llmplatform.config.PlatformProperties;
@@ -73,6 +76,34 @@ public class QuotaService {
             // The reservation has a TTL. A Redis outage must not roll back a
             // task result that is already durable in MySQL.
         }
+    }
+
+    public Set<String> reservations(String tenantId) {
+        Set<String> members = redis.opsForSet().members(key(tenantId));
+        return members == null ? Set.of() : Collections.unmodifiableSet(members);
+    }
+
+    public int addReservations(String tenantId, Set<String> taskIds) {
+        if (taskIds.isEmpty()) {
+            return 0;
+        }
+        String redisKey = key(tenantId);
+        Long added = redis.opsForSet().add(redisKey, taskIds.toArray(String[]::new));
+        redis.expire(redisKey, Duration.ofSeconds(properties.quotaTtlSeconds()));
+        return added == null ? 0 : Math.toIntExact(added);
+    }
+
+    public int removeReservations(String tenantId, Set<String> taskIds) {
+        if (taskIds.isEmpty()) {
+            return 0;
+        }
+        String redisKey = key(tenantId);
+        Long removed = redis.opsForSet().remove(redisKey, taskIds.toArray());
+        Long remaining = redis.opsForSet().size(redisKey);
+        if (remaining != null && remaining == 0) {
+            redis.delete(redisKey);
+        }
+        return removed == null ? 0 : Math.toIntExact(removed);
     }
 
     private String key(String tenantId) {

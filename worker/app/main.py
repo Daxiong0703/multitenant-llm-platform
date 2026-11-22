@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import hmac
+import time
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
-from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Response, status
 
 from .config import Settings
 from .contracts import TaskEnvelope, TaskResult
 from .inference import MockInferenceAdapter, OpenAICompatibleAdapter
 from .processor import TaskProcessor
+from .telemetry import WorkerMetrics
 
 
 def build_processor(settings: Settings) -> TaskProcessor:
@@ -38,6 +40,7 @@ def build_processor(settings: Settings) -> TaskProcessor:
 def create_app(settings: Settings | None = None) -> FastAPI:
     resolved = settings or Settings.from_env()
     processor = build_processor(resolved)
+    metrics = WorkerMetrics()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -45,7 +48,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if resolved.consumer_enabled:
             from .consumer import RabbitTaskConsumer
 
-            consumer = RabbitTaskConsumer(resolved, processor)
+            consumer = RabbitTaskConsumer(resolved, processor, metrics)
             await consumer.start()
         app.state.consumer = consumer
         try:
@@ -61,6 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = resolved
     app.state.processor = processor
+    app.state.metrics = metrics
 
     def require_internal_token(
         x_internal_token: str = Header(alias="X-Internal-Token"),
@@ -85,13 +89,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         return {"status": "UP", "backend": resolved.model_backend}
 
+    @app.get("/metrics", include_in_schema=False)
+    async def prometheus_metrics() -> Response:
+        return Response(
+            metrics.render(),
+            media_type="text/plain; version=0.0.4; charset=utf-8",
+        )
+
     @app.post(
         "/internal/v1/run-once",
         response_model=TaskResult,
         dependencies=[Depends(require_internal_token)],
     )
     async def run_once(task: TaskEnvelope) -> TaskResult:
-        return await processor.process(task)
+        started = time.perf_counter()
+        metrics.started()
+        outcome = "run_once_error"
+        try:
+            result = await processor.process(task)
+            outcome = "run_once_completed"
+            return result
+        finally:
+            metrics.finished(
+                outcome,
+                len(task.items),
+                time.perf_counter() - started,
+            )
 
     return app
 
