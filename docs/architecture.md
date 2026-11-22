@@ -11,6 +11,7 @@ flowchart LR
     M --> O
     Q -->|手动 ACK| W[FastAPI Worker]
     W --> A[Mock 或 OpenAI-compatible 适配器]
+    W --> N[Nano-vLLM 批量调度服务]
     W -->|尝试 ID 幂等回调| S
     W -->|永久失败或重试耗尽| D[(RabbitMQ DLQ)]
     D -->|当前尝试失败补偿| S
@@ -56,7 +57,9 @@ flowchart LR
 
 ## 批内执行
 
-单个任务最多包含 100 条数据。Worker 使用 `WORKER_ITEM_CONCURRENCY` 限制同时进行的模型调用数，默认 4；结果顺序与提交顺序一致，任一调用失败时会取消并等待其余未完成调用结束，再把整项任务交给 RabbitMQ 重试。该限制控制单个 Worker 的瞬时并发，RabbitMQ `WORKER_PREFETCH_COUNT` 则控制同时持有的任务消息数，两者作用层级不同。
+单个任务最多包含 100 条数据。普通逐条适配器使用 `WORKER_ITEM_CONCURRENCY` 限制同时进行的模型调用数，默认 4；结果顺序与提交顺序一致，任一调用失败时会取消并等待其余未完成调用结束，再把整项任务交给 RabbitMQ 重试。Nano-vLLM 适配器走一次批量调用，使一批长短 prompts 同时进入项目一的 scheduler；GPU 服务自身用进程内锁串行访问一个引擎。RabbitMQ `WORKER_PREFETCH_COUNT` 控制同时持有的任务消息数，与批内并发和 GPU 批处理是三个不同层级。
+
+Nano-vLLM 返回的运行指标会进入任务 `result_json`，但不会加入稳定结果摘要。原因是相同消息重试时文本与质量指标应保持一致，TTFT/ITL 等运行时数据天然会波动；若把它们纳入摘要，同一尝试的合法重放会被误判为不同结果。
 
 控制面的 DLQ consumer 在同一事务中锁定当前任务，拒绝旧 attempt 覆盖新 attempt，也不会把已完成任务改成失败；事务提交后释放 Redis 配额。重复死信是幂等的。
 

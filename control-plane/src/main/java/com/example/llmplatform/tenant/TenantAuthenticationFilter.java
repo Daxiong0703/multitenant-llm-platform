@@ -26,6 +26,10 @@ public class TenantAuthenticationFilter extends OncePerRequestFilter {
         String path = request.getRequestURI();
         return path.startsWith("/internal/")
                 || path.startsWith("/actuator/")
+                || path.startsWith("/assets/")
+                || path.equals("/")
+                || path.equals("/index.html")
+                || path.equals("/favicon.svg")
                 || path.equals("/error");
     }
 

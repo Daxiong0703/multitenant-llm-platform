@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="多租户大模型批量推理与评测任务平台">
+  <title>ModelOps Console · 批量推理与评测</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="ModelOps Console 首页">
+      <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+      <span><strong>ModelOps</strong><small>Inference Console</small></span>
+    </a>
+    <div class="top-actions">
+      <div class="service-state"><span class="pulse"></span><span id="serviceText">服务检查中</span></div>
+      <button class="button ghost compact" id="credentialButton" type="button">租户密钥</button>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="hero">
+      <div>
+        <p class="eyebrow">BATCH INFERENCE WORKSPACE</p>
+        <h1>把模型推理变成<br><em>可追踪的任务</em></h1>
+        <p class="hero-copy">提交批量请求、选择 Nano-vLLM 调度策略，并在同一个页面查看质量指标与真实运行时延。</p>
+      </div>
+      <div class="hero-orbit" aria-hidden="true">
+        <div class="orbit orbit-one"></div>
+        <div class="orbit orbit-two"></div>
+        <div class="core"><span>LLM</span></div>
+        <span class="node node-a"></span><span class="node node-b"></span><span class="node node-c"></span>
+      </div>
+    </section>
+
+    <section class="stats" aria-label="任务概况">
+      <article><span>本页任务</span><strong id="statTotal">—</strong><small>最近提交</small></article>
+      <article><span>已完成</span><strong id="statCompleted">—</strong><small>结果可查看</small></article>
+      <article><span>处理中</span><strong id="statActive">—</strong><small>排队或推理</small></article>
+      <article><span>失败</span><strong id="statFailed">—</strong><small>可定位原因</small></article>
+    </section>
+
+    <div class="workspace-grid">
+      <section class="panel create-panel">
+        <div class="panel-heading">
+          <div><p class="section-index">01 / CREATE</p><h2>新建推理任务</h2></div>
+          <span class="tag">异步批处理</span>
+        </div>
+
+        <form id="taskForm">
+          <div class="field-grid three">
+            <label class="field"><span>推理后端</span>
+              <select id="backend" name="backend">
+                <option value="mock">Mock · 本地演示</option>
+                <option value="nano_vllm">Nano-vLLM · GPU</option>
+                <option value="openai_compatible">OpenAI Compatible</option>
+              </select>
+            </label>
+            <label class="field span-two"><span>模型名称或路径</span>
+              <input id="model" name="model" value="deterministic-echo" required maxlength="255">
+            </label>
+          </div>
+
+          <div class="field-grid three">
+            <label class="field"><span>调度策略</span>
+              <select id="schedulerPolicy" name="scheduler_policy" disabled>
+                <option value="upstream">Upstream · 原始基线</option>
+                <option value="latency">Latency · 短请求优先</option>
+                <option value="balanced">Balanced · 公平性增强</option>
+              </select>
+            </label>
+            <label class="field"><span>最大输出 Token</span>
+              <input id="maxTokens" name="max_tokens" type="number" min="1" max="4096" value="64" required>
+            </label>
+            <label class="field"><span>温度</span>
+              <input id="temperature" name="temperature" type="number" min="0" max="2" step="0.1" value="0" required>
+            </label>
+          </div>
+
+          <fieldset class="metric-fieldset">
+            <legend>评测指标</legend>
+            <label class="check"><input type="checkbox" name="metric" value="exact_match" checked><span>Exact Match</span></label>
+            <label class="check"><input type="checkbox" name="metric" value="token_f1" checked><span>Token F1</span></label>
+            <small>填写参考答案后才会计算质量指标。</small>
+          </fieldset>
+
+          <div class="items-heading">
+            <div><span>批量输入</span><small>每条请求独立评测，结果保持原顺序</small></div>
+            <button class="text-button" id="addItem" type="button">＋ 添加一条</button>
+          </div>
+          <div id="items" class="items"></div>
+
+          <div class="form-footer">
+            <p id="formHint">Mock 后端会原样返回输入，适合验证平台流程。</p>
+            <button class="button primary" id="submitButton" type="submit"><span>提交任务</span><b aria-hidden="true">→</b></button>
+          </div>
+        </form>
+      </section>
+
+      <section class="panel task-panel">
+        <div class="panel-heading list-heading">
+          <div><p class="section-index">02 / MONITOR</p><h2>任务记录</h2></div>
+          <button class="icon-button" id="refreshButton" title="刷新任务" type="button" aria-label="刷新任务">↻</button>
+        </div>
+        <div class="filter-row" role="group" aria-label="状态筛选">
+          <button class="filter active" data-status="" type="button">全部</button>
+          <button class="filter" data-status="QUEUED" type="button">排队</button>
+          <button class="filter" data-status="DISPATCHED" type="button">处理中</button>
+          <button class="filter" data-status="COMPLETED" type="button">完成</button>
+          <button class="filter" data-status="FAILED" type="button">失败</button>
+        </div>
+        <div id="taskList" class="task-list" aria-live="polite"></div>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="credentialDialog" class="dialog credential-dialog">
+    <form method="dialog" id="credentialForm">
+      <div class="dialog-heading"><div><p class="section-index">TENANT ACCESS</p><h2>租户访问密钥</h2></div><button type="button" class="dialog-close credential-close" aria-label="关闭">×</button></div>
+      <p>密钥仅保存在当前浏览器会话中，用于调用本地平台 API。</p>
+      <label class="field"><span>X-Api-Key</span><input id="apiKey" type="password" autocomplete="off" required></label>
+      <small class="local-hint">本地演示可使用 <code>dev-tenant-key</code>，共享环境请更换。</small>
+      <div class="dialog-actions"><button class="button ghost credential-close" type="button">取消</button><button class="button primary" id="saveCredential" type="submit">保存并刷新</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="detailDialog" class="dialog detail-dialog">
+    <div class="dialog-heading"><div><p class="section-index">TASK DETAIL</p><h2 id="detailTitle">任务详情</h2></div><button class="dialog-close" id="detailClose" aria-label="关闭">×</button></div>
+    <div id="detailBody" class="detail-body"></div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/assets/app.js" defer></script>
+</body>
+</html>

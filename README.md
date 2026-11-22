@@ -2,7 +2,7 @@
 
 Spring Boot 控制面 + FastAPI Worker + MySQL + Redis + RabbitMQ 的可运行工程骨架，面向多租户批量推理、离线评测、配额控制和可靠异步投递。
 
-> 2026-11-22 状态：核心代码、共享契约、七服务容器编排和联调脚本已经实现；FastAPI Worker **16/16 测试通过**，Spring Boot 控制面 **10/10 Java 测试通过**。八项主链路、三项控制面停机恢复和两项配额漂移修复检查全部通过；30 分钟稳定性实测完成 720/720 个任务，0 失败。
+> 2026-11-22 状态：核心代码、共享契约、七服务容器编排、Nano-vLLM 调度服务适配和本地管理页已经实现；FastAPI Worker **20/20 测试通过**，Spring Boot 控制面 **13/13 Java 测试通过**。八项主链路、三项控制面停机恢复和两项配额漂移修复检查全部通过；30 分钟稳定性实测完成 720/720 个任务，0 失败。
 
 ## 已实现范围
 
@@ -15,12 +15,16 @@ Spring Boot 控制面 + FastAPI Worker + MySQL + Redis + RabbitMQ 的可运行�
 - RabbitMQ publisher confirm、持久化消息、手动 ack、延迟重试队列和死信队列。
 - 控制面消费死信队列，幂等地把当前尝试标记为 `FAILED`、保存原因并释放租户配额。
 - FastAPI Worker 严格校验消息契约，以可配置并发上限执行批内推理并保持结果顺序，计算 `exact_match` 与 `token_f1`。
+- 支持 `nano_vllm` 批量后端；任务可选择 `upstream`、`latency` 或 `balanced`，结果保存逐条 TTFT、平均 ITL、总耗时、token 数和 KV block 峰值。
 - Worker 先提交幂等结果回调，再确认 RabbitMQ 消息；重复投递不会重复完成任务。
 - 确定性 `mock` 适配器用于免费联调；OpenAI-compatible HTTP 适配器的请求、鉴权和响应契约已有隔离测试，但尚未连接真实服务商。
+- Spring Boot 同源提供无需构建工具的本地管理页，可提交批量任务、筛选状态并查看质量指标与 Nano-vLLM 运行指标。
 - 控制面和 Worker 均暴露 Prometheus 指标；Grafana 自动加载平台仪表盘。
 - Docker Compose 编排控制面、Worker、MySQL 8.4、Redis 7.4、RabbitMQ 4.1、Prometheus 3.5 和 Grafana 12.1。
 
 `mock` 只会回显输入，**不是大模型**，也不能作为模型效果数据。
+
+启动后打开 `http://127.0.0.1:18080/` 即可使用管理页；本地开发租户默认密钥为 `dev-tenant-key`。
 
 ## 目录
 
@@ -108,9 +112,9 @@ python scripts/export_contracts.py
 
 ## 目前不能声称的内容
 
-- 当前通过的是确定性 `mock` 链路，尚未接入真实模型，不能声称模型准确率、吞吐、时延或费用。
+- 当前完整平台冒烟通过的是确定性 `mock` 链路；Nano-vLLM HTTP 契约与 Worker 适配器已测试，但本轮没有重新租 GPU 运行常驻服务，不能据此新增模型准确率、吞吐、时延或费用结论。
 - 已完成永久失败 DLQ、控制面瞬时停机、配额漂移修复和有限并发 `mock` 负载实测；这仍不等同于真实模型压力测试。
-- 当前是单地域开发版，不含 Kubernetes、多机高可用、对象存储数据集、用户管理后台或生产密钥系统。
+- 当前是单地域开发版，包含本地任务管理页，但不含 Kubernetes、多机高可用、对象存储数据集、用户账户管理或生产密钥系统。
 - 正常完成和可识别的 DLQ 失败都会按任务 ID 释放 Redis 配额；周期对账处理可识别的 MySQL/Redis 漂移，未知孤儿记录仍保守依靠 TTL。生产版还应增加告警、分布式互斥和专项故障演练。
 
 GitHub Actions 已配置 Worker 测试、Java 编译和 Compose 冒烟测试；推送到 GitHub 后仍应以实际 CI 结果为准。

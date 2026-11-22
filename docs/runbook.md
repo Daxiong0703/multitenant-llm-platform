@@ -37,6 +37,7 @@ python scripts/soak_test.py --duration 1800 --output reports/local-mock-soak.jso
 | 服务 | 地址 |
 |---|---|
 | 控制面 | `http://127.0.0.1:18080` |
+| 本地管理页 | `http://127.0.0.1:18080/` |
 | 控制面就绪 | `http://127.0.0.1:18080/actuator/health/readiness` |
 | Worker 就绪 | `http://127.0.0.1:8000/health/ready` |
 | RabbitMQ 管理页 | `http://127.0.0.1:15672` |
@@ -97,3 +98,21 @@ docker compose up -d --build worker
 ```
 
 这条路径只实现了 OpenAI-compatible `POST /chat/completions` 适配器；当前尚未进行付费服务商实测。正式使用前应先用少量数据确认模型名、超时、限流、数据合规和账单上限。
+
+## 连接项目一的 Nano-vLLM 服务
+
+先在 Linux GPU 主机按项目一 README 启动端口 `8001` 的服务。若通过 SSH 把该端口转发到 Windows 本机，Docker Desktop 中的 Worker 应使用宿主机地址：
+
+```dotenv
+MODEL_BACKEND=nano_vllm
+NANOVLLM_BASE_URL=http://host.docker.internal:8001
+NANOVLLM_API_KEY=与GPU服务的NANOVLLM_SERVICE_API_KEY一致
+```
+
+然后只重建 Worker：
+
+```powershell
+docker compose up -d --build worker
+```
+
+在管理页选择 `Nano-vLLM · GPU`，模型路径必须与 GPU 服务启动时的 `--model` 完全一致，温度必须大于 0。先用一条短请求验证，再运行混合负载；不要在服务尚未启动时切换 Worker，否则任务会按重试策略进入重试队列并最终失败。默认 Compose 不启动 GPU 服务，因此本地 CPU 环境仍可零成本使用 `mock`。
