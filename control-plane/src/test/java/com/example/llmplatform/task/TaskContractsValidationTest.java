@@ -50,6 +50,22 @@ class TaskContractsValidationTest {
     }
 
     @Test
+    void nanoVllmSchedulerAndRuntimePassBeanValidation() {
+        TaskContracts.CreateTaskRequest request = new TaskContracts.CreateTaskRequest(
+                new TaskContracts.ModelRequest("nano_vllm", "Qwen3-0.6B", "balanced"),
+                new TaskContracts.GenerationRequest(64, 0.7),
+                new TaskContracts.EvaluationRequest(List.of("exact_match")),
+                List.of(new TaskContracts.InferenceItemRequest("item-1", "hello", "hello"))
+        );
+        TaskContracts.InferenceRuntime runtime = new TaskContracts.InferenceRuntime(
+                "balanced", 4, 2, 12.5, 3.2, 15.7, 3
+        );
+
+        assertTrue(validator.validate(request).isEmpty());
+        assertTrue(validator.validate(runtime).isEmpty());
+    }
+
+    @Test
     void malformedWorkerResultIsRejectedAtTheApiBoundary() {
         Instant now = Instant.parse("2026-11-17T00:00:00Z");
         TaskContracts.TaskResultRequest result = new TaskContracts.TaskResultRequest(

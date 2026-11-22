@@ -29,10 +29,22 @@ public final class TaskContracts {
 
     public record ModelRequest(
             @NotBlank
-            @Pattern(regexp = "mock|openai_compatible")
+            @Pattern(regexp = "mock|openai_compatible|nano_vllm")
             String backend,
-            @NotBlank @Size(max = 255) String model
+            @NotBlank @Size(max = 255) String model,
+            @NotBlank
+            @Pattern(regexp = "upstream|latency|balanced")
+            String schedulerPolicy
     ) {
+        public ModelRequest {
+            if (schedulerPolicy == null || schedulerPolicy.isBlank()) {
+                schedulerPolicy = "upstream";
+            }
+        }
+
+        public ModelRequest(String backend, String model) {
+            this(backend, model, "upstream");
+        }
     }
 
     public record GenerationRequest(
@@ -73,13 +85,30 @@ public final class TaskContracts {
     ) {
     }
 
+    public record InferenceRuntime(
+            @NotBlank
+            @Pattern(regexp = "upstream|latency|balanced")
+            String schedulerPolicy,
+            @Min(0) int promptTokens,
+            @Min(0) int outputTokens,
+            @DecimalMin("0.0") double ttftMs,
+            @DecimalMin("0.0") Double meanItlMs,
+            @DecimalMin("0.0") double elapsedMs,
+            @Min(0) Integer peakKvBlocks
+    ) {
+    }
+
     public record PredictionResult(
             @NotBlank @Size(max = 128) String itemId,
             @NotNull String text,
             @NotNull @Size(max = 2)
             Map<@Pattern(regexp = "exact_match|token_f1") String,
-                    @NotNull @DecimalMin("0.0") @DecimalMax("1.0") Double> metrics
+                    @NotNull @DecimalMin("0.0") @DecimalMax("1.0") Double> metrics,
+            @Valid InferenceRuntime runtime
     ) {
+        public PredictionResult(String itemId, String text, Map<String, Double> metrics) {
+            this(itemId, text, metrics, null);
+        }
     }
 
     public record TaskResultRequest(

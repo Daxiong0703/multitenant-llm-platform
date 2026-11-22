@@ -39,6 +39,8 @@ class Settings:
     model_backend: str
     openai_base_url: str | None
     openai_api_key: str | None
+    nano_vllm_base_url: str | None
+    nano_vllm_api_key: str | None
 
     def __post_init__(self) -> None:
         if self.retry_limit < 0:
@@ -82,4 +84,6 @@ class Settings:
             model_backend=os.getenv("MODEL_BACKEND", "mock"),
             openai_base_url=os.getenv("OPENAI_BASE_URL"),
             openai_api_key=os.getenv("OPENAI_API_KEY"),
+            nano_vllm_base_url=os.getenv("NANOVLLM_BASE_URL"),
+            nano_vllm_api_key=os.getenv("NANOVLLM_API_KEY"),
         )

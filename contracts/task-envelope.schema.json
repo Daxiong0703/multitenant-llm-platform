@@ -97,7 +97,8 @@
           "default": "mock",
           "enum": [
             "mock",
-            "openai_compatible"
+            "openai_compatible",
+            "nano_vllm"
           ],
           "title": "Backend",
           "type": "string"
@@ -106,6 +107,16 @@
           "maxLength": 255,
           "minLength": 1,
           "title": "Model",
+          "type": "string"
+        },
+        "scheduler_policy": {
+          "default": "upstream",
+          "enum": [
+            "upstream",
+            "latency",
+            "balanced"
+          ],
+          "title": "Scheduler Policy",
           "type": "string"
         }
       },

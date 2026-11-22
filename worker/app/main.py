@@ -9,7 +9,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Response, status
 
 from .config import Settings
 from .contracts import TaskEnvelope, TaskResult
-from .inference import MockInferenceAdapter, OpenAICompatibleAdapter
+from .inference import MockInferenceAdapter, NanoVllmAdapter, OpenAICompatibleAdapter
 from .processor import TaskProcessor
 from .telemetry import WorkerMetrics
 
@@ -31,6 +31,17 @@ def build_processor(settings: Settings) -> TaskProcessor:
             OpenAICompatibleAdapter(
                 settings.openai_base_url,
                 settings.openai_api_key,
+            ),
+            max_item_concurrency=settings.item_concurrency,
+        )
+    if settings.model_backend == "nano_vllm":
+        if not settings.nano_vllm_base_url:
+            raise RuntimeError("NANOVLLM_BASE_URL is required for nano_vllm")
+        return TaskProcessor(
+            "nano_vllm",
+            NanoVllmAdapter(
+                settings.nano_vllm_base_url,
+                settings.nano_vllm_api_key,
             ),
             max_item_concurrency=settings.item_concurrency,
         )

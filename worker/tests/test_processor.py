@@ -6,8 +6,8 @@ import unittest
 from datetime import datetime, timezone
 from uuid import UUID
 
-from app.contracts import TaskEnvelope
-from app.inference import MockInferenceAdapter
+from app.contracts import InferenceRuntime, TaskEnvelope
+from app.inference import InferenceOutput, MockInferenceAdapter
 from app.processor import TaskProcessor, stable_result_sha256
 
 
@@ -84,13 +84,13 @@ class ProcessorTests(unittest.TestCase):
                 self.active = 0
                 self.peak = 0
 
-            async def generate(self, prompt, model, generation) -> str:
+            async def generate(self, prompt, model, generation) -> InferenceOutput:
                 del model, generation
                 self.active += 1
                 self.peak = max(self.peak, self.active)
                 try:
                     await asyncio.sleep(0.01)
-                    return prompt
+                    return InferenceOutput(prompt)
                 finally:
                     self.active -= 1
 
@@ -122,7 +122,7 @@ class ProcessorTests(unittest.TestCase):
                 self.completed: list[str] = []
                 self.active = 0
 
-            async def generate(self, prompt, model, generation) -> str:
+            async def generate(self, prompt, model, generation) -> InferenceOutput:
                 del model, generation
                 self.started.append(prompt)
                 if prompt == "fail":
@@ -132,7 +132,7 @@ class ProcessorTests(unittest.TestCase):
                 try:
                     await asyncio.sleep(1)
                     self.completed.append(prompt)
-                    return prompt
+                    return InferenceOutput(prompt)
                 except asyncio.CancelledError:
                     self.cancelled.append(prompt)
                     raise
@@ -163,6 +163,49 @@ class ProcessorTests(unittest.TestCase):
             set(adapter.cancelled),
         )
         self.assertGreaterEqual(len(adapter.cancelled), 1)
+
+    def test_batch_adapter_is_used_and_runtime_is_not_hashed(self) -> None:
+        class RecordingBatchAdapter:
+            def __init__(self, ttft_ms: float) -> None:
+                self.ttft_ms = ttft_ms
+                self.calls: list[list[str]] = []
+
+            async def generate_batch(self, prompts, model, generation):
+                del generation
+                self.calls.append(prompts)
+                return [
+                    InferenceOutput(
+                        text=prompt.upper(),
+                        runtime=InferenceRuntime(
+                            scheduler_policy=model.scheduler_policy,
+                            prompt_tokens=2,
+                            output_tokens=1,
+                            ttft_ms=self.ttft_ms,
+                            mean_itl_ms=None,
+                            elapsed_ms=self.ttft_ms,
+                            peak_kv_blocks=3,
+                        ),
+                    )
+                    for prompt in prompts
+                ]
+
+        payload = copy.deepcopy(TASK)
+        payload["model"] = {
+            "backend": "nano_vllm",
+            "model": "local-model",
+            "scheduler_policy": "balanced",
+        }
+        task = TaskEnvelope.model_validate(payload)
+        first_adapter = RecordingBatchAdapter(10.0)
+        first = asyncio.run(TaskProcessor("nano_vllm", first_adapter).process(task))
+        second = asyncio.run(
+            TaskProcessor("nano_vllm", RecordingBatchAdapter(99.0)).process(task)
+        )
+
+        self.assertEqual([["Hello, world!", "red blue"]], first_adapter.calls)
+        self.assertEqual("HELLO, WORLD!", first.predictions[0].text)
+        self.assertEqual(10.0, first.predictions[0].runtime.ttft_ms)
+        self.assertEqual(first.result_sha256, second.result_sha256)
 
 
 if __name__ == "__main__":

@@ -22,8 +22,15 @@ class InferenceItem(StrictModel):
 
 
 class ModelSpec(StrictModel):
-    backend: Literal["mock", "openai_compatible"] = "mock"
+    backend: Literal["mock", "openai_compatible", "nano_vllm"] = "mock"
     model: str = Field(min_length=1, max_length=255)
+    scheduler_policy: Literal["upstream", "latency", "balanced"] = "upstream"
+
+    @model_validator(mode="after")
+    def scheduler_policy_matches_backend(self) -> "ModelSpec":
+        if self.backend != "nano_vllm" and self.scheduler_policy != "upstream":
+            raise ValueError("scheduler_policy is only configurable for nano_vllm")
+        return self
 
 
 class GenerationSpec(StrictModel):
@@ -77,10 +84,21 @@ class TaskEnvelope(StrictModel):
         return self
 
 
+class InferenceRuntime(StrictModel):
+    scheduler_policy: Literal["upstream", "latency", "balanced"]
+    prompt_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+    ttft_ms: float = Field(ge=0.0)
+    mean_itl_ms: float | None = Field(default=None, ge=0.0)
+    elapsed_ms: float = Field(ge=0.0)
+    peak_kv_blocks: int | None = Field(default=None, ge=0)
+
+
 class Prediction(StrictModel):
     item_id: str = Field(min_length=1, max_length=128)
     text: str
     metrics: dict[MetricName, MetricValue] = Field(max_length=2)
+    runtime: InferenceRuntime | None = None
 
 
 class TaskResult(StrictModel):

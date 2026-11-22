@@ -185,7 +185,8 @@ public class WorkerResultService {
         boolean anyReference = false;
         for (int index = 0; index < request.items().size(); index++) {
             TaskContracts.InferenceItemRequest item = request.items().get(index);
-            Map<String, Double> metrics = result.predictions().get(index).metrics();
+            TaskContracts.PredictionResult prediction = result.predictions().get(index);
+            Map<String, Double> metrics = prediction.metrics();
             if (item.reference() == null) {
                 if (!metrics.isEmpty()) {
                     throw new ApiException(
@@ -203,6 +204,7 @@ public class WorkerResultService {
                 }
             }
             assertFiniteMetrics(metrics);
+            validateRuntime(prediction.runtime(), request.model());
         }
         Set<String> expectedAggregate = anyReference ? requestedMetrics : Set.of();
         if (!result.aggregateMetrics().keySet().equals(expectedAggregate)) {
@@ -212,6 +214,44 @@ public class WorkerResultService {
             );
         }
         assertFiniteMetrics(result.aggregateMetrics());
+    }
+
+    private void validateRuntime(
+            TaskContracts.InferenceRuntime runtime,
+            TaskContracts.ModelRequest model
+    ) {
+        if (!"nano_vllm".equals(model.backend())) {
+            if (runtime != null) {
+                throw new ApiException(
+                        HttpStatus.BAD_REQUEST,
+                        "runtime metrics are only accepted for nano_vllm"
+                );
+            }
+            return;
+        }
+        if (runtime == null) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "nano_vllm predictions must include runtime metrics"
+            );
+        }
+        if (!model.schedulerPolicy().equals(runtime.schedulerPolicy())) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "runtime scheduler policy does not match the task request"
+            );
+        }
+        if (!Double.isFinite(runtime.ttftMs())
+                || !Double.isFinite(runtime.elapsedMs())
+                || runtime.ttftMs() < 0.0
+                || runtime.elapsedMs() < 0.0
+                || (runtime.meanItlMs() != null
+                    && (!Double.isFinite(runtime.meanItlMs()) || runtime.meanItlMs() < 0.0))) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "runtime metrics must be finite non-negative numbers"
+            );
+        }
     }
 
     private void assertFiniteMetrics(Map<String, Double> metrics) {

@@ -1,5 +1,74 @@
 {
   "$defs": {
+    "InferenceRuntime": {
+      "additionalProperties": false,
+      "properties": {
+        "scheduler_policy": {
+          "enum": [
+            "upstream",
+            "latency",
+            "balanced"
+          ],
+          "title": "Scheduler Policy",
+          "type": "string"
+        },
+        "prompt_tokens": {
+          "minimum": 0,
+          "title": "Prompt Tokens",
+          "type": "integer"
+        },
+        "output_tokens": {
+          "minimum": 0,
+          "title": "Output Tokens",
+          "type": "integer"
+        },
+        "ttft_ms": {
+          "minimum": 0.0,
+          "title": "Ttft Ms",
+          "type": "number"
+        },
+        "mean_itl_ms": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mean Itl Ms"
+        },
+        "elapsed_ms": {
+          "minimum": 0.0,
+          "title": "Elapsed Ms",
+          "type": "number"
+        },
+        "peak_kv_blocks": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Peak Kv Blocks"
+        }
+      },
+      "required": [
+        "scheduler_policy",
+        "prompt_tokens",
+        "output_tokens",
+        "ttft_ms",
+        "elapsed_ms"
+      ],
+      "title": "InferenceRuntime",
+      "type": "object"
+    },
     "Prediction": {
       "additionalProperties": false,
       "properties": {
@@ -28,6 +97,17 @@
           },
           "title": "Metrics",
           "type": "object"
+        },
+        "runtime": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InferenceRuntime"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [

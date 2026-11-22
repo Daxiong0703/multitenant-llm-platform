@@ -78,6 +78,20 @@ public class TaskService {
                 != request.evaluation().metrics().stream().distinct().count()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "evaluation metrics must be unique");
         }
+        if (!"nano_vllm".equals(request.model().backend())
+                && !"upstream".equals(request.model().schedulerPolicy())) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "scheduler_policy is only configurable for nano_vllm"
+            );
+        }
+        if ("nano_vllm".equals(request.model().backend())
+                && request.generation().temperature() <= 1.0e-10) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    "nano_vllm requires temperature greater than 1e-10"
+            );
+        }
         if (request.items().size()
                 != request.items().stream().map(item -> item.itemId()).distinct().count()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "item_id values must be unique");

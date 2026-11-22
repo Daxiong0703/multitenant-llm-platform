@@ -38,6 +38,8 @@ def settings() -> Settings:
         model_backend="mock",
         openai_base_url=None,
         openai_api_key=None,
+        nano_vllm_base_url=None,
+        nano_vllm_api_key=None,
     )
 
 
