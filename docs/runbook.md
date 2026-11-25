@@ -101,11 +101,17 @@ docker compose up -d --build worker
 
 ## 连接项目一的 Nano-vLLM 服务
 
-先在 Linux GPU 主机按项目一 README 启动端口 `8001` 的服务。若通过 SSH 把该端口转发到 Windows 本机，Docker Desktop 中的 Worker 应使用宿主机地址：
+先在 Linux GPU 主机按项目一 README 启动端口 `8001` 的服务。若通过 SSH 把该端口转发到 Windows 本机，可使用：
+
+```powershell
+ssh -N -L 18001:127.0.0.1:8001 -p <SSH端口> root@<GPU主机>
+```
+
+Docker Desktop 中的 Worker 应使用宿主机转发端口：
 
 ```dotenv
 MODEL_BACKEND=nano_vllm
-NANOVLLM_BASE_URL=http://host.docker.internal:8001
+NANOVLLM_BASE_URL=http://host.docker.internal:18001
 NANOVLLM_API_KEY=与GPU服务的NANOVLLM_SERVICE_API_KEY一致
 ```
 
@@ -116,3 +122,14 @@ docker compose up -d --build worker
 ```
 
 在管理页选择 `Nano-vLLM · GPU`，模型路径必须与 GPU 服务启动时的 `--model` 完全一致，温度必须大于 0。先用一条短请求验证，再运行混合负载；不要在服务尚未启动时切换 Worker，否则任务会按重试策略进入重试队列并最终失败。默认 Compose 不启动 GPU 服务，因此本地 CPU 环境仍可零成本使用 `mock`。
+
+完整链路验证使用：
+
+```powershell
+python scripts/gpu_e2e.py `
+  --model /workspace/models/Qwen3-0.6B `
+  --scheduler-policy latency `
+  --output reports/gpu-e2e.json
+```
+
+脚本会确认控制面和 Worker 就绪、Worker 后端确为 `nano_vllm`，提交真实任务并等待 `COMPLETED`，随后检查结果条目顺序、GPU 运行指标、实际调度策略和结果摘要。它是功能验收，不是压力或性能测试。

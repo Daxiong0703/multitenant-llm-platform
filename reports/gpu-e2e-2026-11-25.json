@@ -1,0 +1,160 @@
+{
+  "schema_version": 1,
+  "kind": "real_gpu_platform_end_to_end",
+  "recorded_at": "2026-11-25T11:29:05.816009Z",
+  "scope": "Functional end-to-end evidence only; this single task is not a scheduler performance comparison or capacity benchmark.",
+  "environment": {
+    "control_plane_base_url": "http://127.0.0.1:18080",
+    "control_plane_health": {
+      "status": "UP"
+    },
+    "worker_url": "http://127.0.0.1:8000",
+    "worker_health": {
+      "status": "UP",
+      "backend": "nano_vllm"
+    },
+    "model": "/workspace/models/Qwen3-0.6B"
+  },
+  "submission": {
+    "submitted_at": "2026-11-25T11:29:03.092269Z",
+    "http_status": 202,
+    "idempotency_key": "gpu-e2e-86b375a7-c4d8-4c3a-92db-e01ab8335f55",
+    "task_id": "a907b78e-ccdb-4857-8090-44c93a393da1",
+    "request": {
+      "model": {
+        "backend": "nano_vllm",
+        "model": "/workspace/models/Qwen3-0.6B",
+        "scheduler_policy": "latency"
+      },
+      "generation": {
+        "max_tokens": 16,
+        "temperature": 0.7
+      },
+      "evaluation": {
+        "metrics": [
+          "exact_match",
+          "token_f1"
+        ]
+      },
+      "items": [
+        {
+          "item_id": "capital",
+          "prompt": "Answer briefly: What is the capital of France?",
+          "reference": "Paris"
+        },
+        {
+          "item_id": "arithmetic",
+          "prompt": "Answer briefly: What is two plus two?",
+          "reference": "4"
+        }
+      ]
+    }
+  },
+  "observed_states": [
+    "QUEUED",
+    "DISPATCHED",
+    "COMPLETED"
+  ],
+  "platform_elapsed_ms": 2733.9999999999236,
+  "checks": {
+    "control_plane_reached_completed": true,
+    "prediction_count_and_order_matched": true,
+    "gpu_runtime_metrics_present": true,
+    "scheduler_policy_round_trip_matched": true,
+    "result_sha256_present": true,
+    "worker_reported_nano_vllm_backend": true
+  },
+  "task": {
+    "id": "a907b78e-ccdb-4857-8090-44c93a393da1",
+    "tenant_id": "00000000-0000-0000-0000-000000000001",
+    "status": "COMPLETED",
+    "model_backend": "nano_vllm",
+    "model_name": "/workspace/models/Qwen3-0.6B",
+    "current_attempt_id": "e83a07dd-1fa4-42c2-9f3b-0d1846fd190e",
+    "request": {
+      "items": [
+        {
+          "prompt": "Answer briefly: What is the capital of France?",
+          "item_id": "capital",
+          "reference": "Paris"
+        },
+        {
+          "prompt": "Answer briefly: What is two plus two?",
+          "item_id": "arithmetic",
+          "reference": "4"
+        }
+      ],
+      "model": {
+        "model": "/workspace/models/Qwen3-0.6B",
+        "backend": "nano_vllm",
+        "scheduler_policy": "latency"
+      },
+      "evaluation": {
+        "metrics": [
+          "exact_match",
+          "token_f1"
+        ]
+      },
+      "generation": {
+        "max_tokens": 16,
+        "temperature": 0.7
+      }
+    },
+    "result": {
+      "status": "COMPLETED",
+      "task_id": "a907b78e-ccdb-4857-8090-44c93a393da1",
+      "event_id": "bd56f25d-a673-4947-9ab4-7ae125ff797d",
+      "tenant_id": "00000000-0000-0000-0000-000000000001",
+      "attempt_id": "e83a07dd-1fa4-42c2-9f3b-0d1846fd190e",
+      "started_at": "2026-11-25T11:29:03.494627Z",
+      "finished_at": "2026-11-25T11:29:05.624589Z",
+      "predictions": [
+        {
+          "text": " The answer is: Brest. Sentence: \"In 1895",
+          "item_id": "capital",
+          "metrics": {
+            "token_f1": 0.0,
+            "exact_match": 0.0
+          },
+          "runtime": {
+            "ttft_ms": 1239.708164,
+            "elapsed_ms": 1742.074887,
+            "mean_itl_ms": 33.49111486666666,
+            "output_tokens": 16,
+            "prompt_tokens": 10,
+            "peak_kv_blocks": 2,
+            "scheduler_policy": "latency"
+          }
+        },
+        {
+          "text": " \n\nAnswer: Two.\nAnswer:\nTwo.\nAnswer:\nTwo.\nAnswer:\nTwo",
+          "item_id": "arithmetic",
+          "metrics": {
+            "token_f1": 0.0,
+            "exact_match": 0.0
+          },
+          "runtime": {
+            "ttft_ms": 1239.588919,
+            "elapsed_ms": 1741.955642,
+            "mean_itl_ms": 33.49111486666666,
+            "output_tokens": 16,
+            "prompt_tokens": 9,
+            "peak_kv_blocks": 2,
+            "scheduler_policy": "latency"
+          }
+        }
+      ],
+      "result_sha256": "8c2d9893eba95e8b8f502b3f1bb89fb3d6b949bf85fe746689f48d8bd49a30da",
+      "schema_version": 1,
+      "aggregate_metrics": {
+        "token_f1": 0.0,
+        "exact_match": 0.0
+      }
+    },
+    "result_sha256": "8c2d9893eba95e8b8f502b3f1bb89fb3d6b949bf85fe746689f48d8bd49a30da",
+    "error_message": null,
+    "created_at": "2026-11-25T11:29:03.329102Z",
+    "updated_at": "2026-11-25T11:29:05.749713Z",
+    "completed_at": "2026-11-25T11:29:05.624589Z"
+  }
+}

@@ -2,7 +2,7 @@
 
 Spring Boot 控制面 + FastAPI Worker + MySQL + Redis + RabbitMQ 的可运行工程骨架，面向多租户批量推理、离线评测、配额控制和可靠异步投递。
 
-> 2026-11-22 状态：核心代码、共享契约、七服务容器编排、Nano-vLLM 调度服务适配和本地管理页已经实现；FastAPI Worker **20/20 测试通过**，Spring Boot 控制面 **13/13 Java 测试通过**。八项主链路、三项控制面停机恢复和两项配额漂移修复检查全部通过；30 分钟稳定性实测完成 720/720 个任务，0 失败。
+> 2026-11-25 状态：核心代码、共享契约、七服务容器编排、Nano-vLLM 调度服务适配和本地管理页已经实现；FastAPI Worker **20/20 测试通过**，Spring Boot 控制面 **13/13 Java 测试通过**。八项主链路、三项控制面停机恢复和两项配额漂移修复检查全部通过；30 分钟稳定性实测完成 720/720 个任务，0 失败；真实 RTX 4090 全链路任务也已从控制面经 RabbitMQ、Worker 和 Nano-vLLM 成功回调。
 
 ## 已实现范围
 
@@ -71,6 +71,14 @@ python scripts/soak_test.py --duration 1800 --output reports/local-mock-soak.jso
 
 2026-11-22 的限速稳定性实测持续 1,800 秒、并发 2、每 5 秒提交一轮：720/720 个任务完成，0 失败，120 次健康检查通过，配额 429 重试为 0；端到端延迟 p50/p95/p99 为 343.7/581.5/614.7 ms，最大 670.2 ms。原始报告见 [`reports/local-mock-soak-2026-11-22.json`](reports/local-mock-soak-2026-11-22.json)。这是低速稳定性证据，不是峰值吞吐测试。
 
+项目一 GPU 服务和 SSH 端口转发就绪、Worker 以 `nano_vllm` 后端启动后，可复现真实 GPU 全链路检查：
+
+```powershell
+python scripts/gpu_e2e.py --scheduler-policy latency --output reports/gpu-e2e.json
+```
+
+2026-11-25 的真实任务 `a907b78e-ccdb-4857-8090-44c93a393da1` 依次到达 `QUEUED`、`DISPATCHED`、`COMPLETED`，两条预测都保存了实际 `latency` 策略、TTFT、ITL、token 数和 KV block 峰值。原始报告见 [`reports/gpu-e2e-2026-11-25.json`](reports/gpu-e2e-2026-11-25.json)。该单任务只证明完整功能链路，不是吞吐、容量、模型准确率或策略优劣结论。
+
 停止服务但保留数据：
 
 ```powershell
@@ -112,7 +120,7 @@ python scripts/export_contracts.py
 
 ## 目前不能声称的内容
 
-- 当前完整平台冒烟通过的是确定性 `mock` 链路；Nano-vLLM HTTP 契约与 Worker 适配器已测试，但本轮没有重新租 GPU 运行常驻服务，不能据此新增模型准确率、吞吐、时延或费用结论。
+- 完整平台既通过确定性 `mock` 冒烟，也完成一次真实 RTX 4090 功能任务；单次两条请求不能据此声称模型准确率、平台容量或调度策略性能提升。
 - 已完成永久失败 DLQ、控制面瞬时停机、配额漂移修复和有限并发 `mock` 负载实测；这仍不等同于真实模型压力测试。
 - 当前是单地域开发版，包含本地任务管理页，但不含 Kubernetes、多机高可用、对象存储数据集、用户账户管理或生产密钥系统。
 - 正常完成和可识别的 DLQ 失败都会按任务 ID 释放 Redis 配额；周期对账处理可识别的 MySQL/Redis 漂移，未知孤儿记录仍保守依靠 TTL。生产版还应增加告警、分布式互斥和专项故障演练。
