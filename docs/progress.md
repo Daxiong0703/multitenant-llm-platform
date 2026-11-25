@@ -7,7 +7,7 @@
 | FastAPI 契约、指标、处理器、内部 API | 已实现 | Python 3.11 容器运行完整测试 | 20/20 通过，0.173 秒 |
 | `mock` 推理适配器 | 已实现 | 固定样例 | 仅验证链路，不是 LLM |
 | OpenAI-compatible 适配器 | 已实现 | `MockTransport` 校验路径、鉴权、请求和异常响应 | 协议契约通过；外部真实服务仍待验证 |
-| Nano-vLLM 批量适配器 | 已实现 | `MockTransport` 校验批量路径、Bearer 鉴权、调度策略、运行指标和策略不匹配 | Worker 协议通过；常驻 GPU HTTP 服务仍待实机联调 |
+| Nano-vLLM 批量适配器 | 已实现 | `MockTransport` 契约测试；真实 RTX 4090 服务 ready、两次批量推理 200；Worker 切换后端并通过健康检查 | Worker 与常驻 GPU 服务已分别联通；最终队列任务因关机后 GPU 库存耗尽尚未提交 |
 | RabbitMQ 消费、重试、DLQ、手动 ack | 已实现 | 永久失败与控制面停机均真实注入 | DLQ 失败闭环和瞬时重试恢复均通过 |
 | JSON Schema | 已生成 | Worker 测试、消息消费和结果回调实际使用 | 当前契约可用；CI 仍负责检查生成漂移 |
 | Spring Boot 控制面 | 已实现 | Maven 3.9 / JDK 21 Linux 容器，13 个 JUnit 测试 | 13/13 通过，`BUILD SUCCESS` |
@@ -57,6 +57,12 @@ python scripts/soak_test.py --duration 1800 --concurrency 2 --round-interval 5 -
 
 30 分钟限速稳定性实测使用七服务环境、确定性 `mock`、并发 2、每 5 秒提交一轮：720/720 个任务完成，0 失败，120 次健康检查通过，配额 429 重试为 0；端到端延迟 p50/p95/p99 为 343.7/581.5/614.7 ms，最大 670.2 ms。原始数据位于 `reports/local-mock-soak-2026-11-22.json`。这是稳定性证据而非峰值负载数据。
 
+## Nano-vLLM GPU 联调状态
+
+2026-11-24 在真实 RTX 4090 上启动项目一的 Nano-vLLM FastAPI 服务，ready 检查成功，两次直接批量推理请求均返回 HTTP 200，并验证空闲期调度策略切换。随后通过本机 SSH 隧道把项目二 Worker 配置为 `MODEL_BACKEND=nano_vllm`，Worker 健康接口返回 `backend=nano_vllm`。这证明模型服务与 Worker 的配置、网络和健康检查可以接通。
+
+在提交最终平台任务前，云实例关机把 GPU 归还共享资源池，重新启动时 RTX 4090 已无库存。因此“控制面提交 -> RabbitMQ -> Worker -> Nano-vLLM GPU -> 控制面回调”的单条完整任务尚未实测。现有本地 `mock` 七服务端到端、故障恢复和稳定性结果仍有效，但不能用它们替代真实 GPU 全链路证据。模型、代码和本轮 GPU 报告均已备份；同一实例恢复 GPU 后只需重启服务和隧道即可补跑。
+
 ## 环境限制
 
 本轮环境为 Windows 10.0.26200、WSL 3.0.5.0、Linux 内核 6.18.58.1、Docker Engine 29.9.3、Docker Compose 5.7.0。联调中实际发现并修复了两项问题：
@@ -64,4 +70,4 @@ python scripts/soak_test.py --duration 1800 --concurrency 2 --round-interval 5 -
 1. Spring Boot 4 的 Flyway 自动配置需要 `spring-boot-starter-flyway`；仅添加 `flyway-core` 时不会执行迁移。
 2. 本机 `8080` 已被其他程序占用，因此控制面的默认宿主机端口改为 `18080`；容器内部仍为 `8080`。
 
-首次下载基础镜像和 Maven 依赖受网络波动影响，曾出现一次 Maven Central 响应不完整，利用缓存重试后构建成功；一次冷缓存 Worker 依赖安装曾耗时 2,077.8 秒。Worker Dockerfile 已拆分依赖层；控制面 Dockerfile 也改为 BuildKit Maven 缓存并只预解析项目依赖，避免每次源码改动重复下载无关插件。全部缓存命中时，控制面镜像复建实测为 2.711 秒。这只是构建工程性记录，不是平台性能。当前没有接入付费模型；Nano-vLLM 服务化代码和跨项目契约已经完成，但本轮没有重新租 GPU 做常驻服务联调，因此不会新增任何真实模型性能或费用数据。
+首次下载基础镜像和 Maven 依赖受网络波动影响，曾出现一次 Maven Central 响应不完整，利用缓存重试后构建成功；一次冷缓存 Worker 依赖安装曾耗时 2,077.8 秒。Worker Dockerfile 已拆分依赖层；控制面 Dockerfile 也改为 BuildKit Maven 缓存并只预解析项目依赖，避免每次源码改动重复下载无关插件。全部缓存命中时，控制面镜像复建实测为 2.711 秒。这只是构建工程性记录，不是平台性能。当前没有接入付费模型；Nano-vLLM 常驻服务和 Worker 联通已在真实 RTX 4090 上验证，但最终 RabbitMQ 任务到 GPU 再回调的完整链路仍受云端 GPU 库存限制，不能记为完成。
