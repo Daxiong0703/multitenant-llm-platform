@@ -6,6 +6,9 @@
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green.svg)
+[![CI](https://github.com/Daxiong0703/multitenant-llm-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/Daxiong0703/multitenant-llm-platform/actions/workflows/ci.yml)
+
+配套推理调度仓库：[`nanovllm-mixed-scheduler`](https://github.com/Daxiong0703/nanovllm-mixed-scheduler)
 
 Spring Boot 控制面 + FastAPI Worker + MySQL + Redis + RabbitMQ 的可运行工程骨架，面向多租户批量推理、离线评测、配额控制和可靠异步投递。
 
