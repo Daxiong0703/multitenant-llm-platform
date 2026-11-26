@@ -1,8 +1,35 @@
 # 多租户大模型批量推理与评测任务平台
 
+> A production-minded LLM batch inference platform built with Spring Boot, FastAPI, RabbitMQ, Redis, MySQL, Prometheus and Grafana.
+
+![Java](https://img.shields.io/badge/Java-21-ED8B00?logo=openjdk&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
+![License](https://img.shields.io/badge/License-MIT-green.svg)
+
 Spring Boot 控制面 + FastAPI Worker + MySQL + Redis + RabbitMQ 的可运行工程骨架，面向多租户批量推理、离线评测、配额控制和可靠异步投递。
 
 > 2026-11-25 状态：核心代码、共享契约、七服务容器编排、Nano-vLLM 调度服务适配和本地管理页已经实现；FastAPI Worker **20/20 测试通过**，Spring Boot 控制面 **13/13 Java 测试通过**。八项主链路、三项控制面停机恢复和两项配额漂移修复检查全部通过；30 分钟稳定性实测完成 720/720 个任务，0 失败；真实 RTX 4090 全链路任务也已从控制面经 RabbitMQ、Worker 和 Nano-vLLM 成功回调。
+
+<p align="center">
+  <img src="reports/admin-ui-task-detail-2026-11-22.png" alt="多租户大模型任务管理页" width="900">
+</p>
+
+## 架构一览
+
+```mermaid
+flowchart LR
+    C[租户客户端] --> S[Spring Boot 控制面]
+    S --> R[(Redis 配额)]
+    S --> M[(MySQL + Outbox)]
+    M --> Q[(RabbitMQ)]
+    Q --> W[FastAPI Worker]
+    W --> L[Mock / OpenAI-compatible / Nano-vLLM]
+    W --> S
+    S --> P[Prometheus]
+    W --> P
+    P --> G[Grafana]
+```
 
 ## 已实现范围
 
@@ -94,6 +121,12 @@ cd worker
 python -m pip install -e ".[dev]"
 python -m unittest discover -s tests -v
 python scripts/export_contracts.py
+```
+
+没有本机 Maven 时，也可以通过 Docker 运行控制面完整测试：
+
+```bash
+docker build --target test -f control-plane/Dockerfile control-plane
 ```
 
 ## 核心接口
